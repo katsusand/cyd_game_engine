@@ -40,11 +40,17 @@ static void game_task(void *arg)
     for (;;) {
         ge_engine_step(&s_engine);
         if (s_engine.stats.ticks - last_log_ticks >= (uint32_t)CONFIG_APP_TICK_HZ * 5) {
-            last_log_ticks = s_engine.stats.ticks;
+            ge_stats_t *st = &s_engine.stats;
+            last_log_ticks = st->ticks;
             ESP_LOGI(TAG, "fps %u.%u, render %u us, strips %u, dropped ticks %u",
-                     s_engine.stats.fps_x10 / 10, s_engine.stats.fps_x10 % 10,
-                     (unsigned)s_engine.stats.last_render_us, (unsigned)s_engine.stats.strips_sent,
-                     (unsigned)s_engine.stats.dropped_ticks);
+                     st->fps_x10 / 10, st->fps_x10 % 10, (unsigned)st->last_render_us,
+                     (unsigned)st->strips_sent, (unsigned)st->dropped_ticks);
+            /* Per strip: avg and max of the last frame, peak over this log window. */
+            ESP_LOGI(TAG, "compose %u us / %u strips, per strip avg %u max %u peak %u us",
+                     (unsigned)st->last_compose_us, (unsigned)st->last_strips,
+                     st->last_strips ? (unsigned)(st->last_compose_us / st->last_strips) : 0u,
+                     (unsigned)st->last_compose_strip_max_us, (unsigned)st->compose_strip_peak_us);
+            st->compose_strip_peak_us = 0;
         }
     }
 #endif

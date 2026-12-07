@@ -6,6 +6,7 @@
 
 typedef struct {
     int64_t now;
+    int64_t read_step; /* added to now after each read, to give work a duration */
     int64_t idled;
     uint32_t held;
     int pushes;
@@ -16,7 +17,13 @@ typedef struct {
 
 static fake_t fake;
 
-static int64_t fake_now(void *ctx) { return ((fake_t *)ctx)->now; }
+static int64_t fake_now(void *ctx)
+{
+    fake_t *f = ctx;
+    int64_t t = f->now;
+    f->now += f->read_step;
+    return t;
+}
 static void fake_idle(void *ctx, int64_t us) { ((fake_t *)ctx)->idled += us; ((fake_t *)ctx)->now += us; }
 static void fake_input(void *ctx, ge_raw_input_t *out) { out->held = ((fake_t *)ctx)->held; }
 static void fake_begin(void *ctx) { ((fake_t *)ctx)->frames++; }
@@ -129,6 +136,30 @@ static void test_late_frame_catches_up_two_ticks_then_drops(void)
     CHECK_EQ_INT(ctx_a.updates, 2 + GE_MAX_TICKS_PER_FRAME);
 }
 
+static void test_compose_stats(void)
+{
+    setup();
+    fake.read_step = 7; /* each compose spans one read: 7 us */
+    ge_engine_render(&engine);
+    CHECK_EQ_INT(engine.stats.last_strips, GE_STRIP_COUNT);
+    CHECK_EQ_INT(engine.stats.last_compose_us, 7 * GE_STRIP_COUNT);
+    CHECK_EQ_INT(engine.stats.last_compose_strip_max_us, 7);
+    CHECK_EQ_INT(engine.stats.compose_strip_peak_us, 7);
+
+    /* One strip, faster: last_* follow it, the peak stays until reset. */
+    fake.read_step = 3;
+    ge_gfx_invalidate_rect(&engine.gfx, 0, GE_STRIP_H, 1, 1);
+    ge_engine_render(&engine);
+    CHECK_EQ_INT(engine.stats.last_strips, 1);
+    CHECK_EQ_INT(engine.stats.last_compose_us, 3);
+    CHECK_EQ_INT(engine.stats.last_compose_strip_max_us, 3);
+    CHECK_EQ_INT(engine.stats.compose_strip_peak_us, 7);
+    engine.stats.compose_strip_peak_us = 0;
+    ge_gfx_invalidate_rect(&engine.gfx, 0, GE_STRIP_H, 1, 1);
+    ge_engine_render(&engine);
+    CHECK_EQ_INT(engine.stats.compose_strip_peak_us, 3);
+}
+
 static void test_input_edges(void)
 {
     setup();
@@ -171,6 +202,7 @@ int main(void)
     RUN(test_first_step_ticks_and_draws_everything);
     RUN(test_idles_until_next_tick);
     RUN(test_late_frame_catches_up_two_ticks_then_drops);
+    RUN(test_compose_stats);
     RUN(test_input_edges);
     RUN(test_scene_stack_order);
     return g_failures == 0 ? 0 : 1;

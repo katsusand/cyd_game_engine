@@ -91,6 +91,13 @@ typedef struct {
     uint32_t strips_sent;
     uint32_t dropped_ticks;    /* ticks skipped to catch up */
     uint32_t last_render_us;   /* time of the last render, 0 without a clock */
+    /* Compose = ge_gfx_render_strip only, without waiting for or sending
+       pixels. With DMA, a strip whose compose is longer than its transfer
+       makes the frame slower than the bus alone. All 0 without a clock. */
+    uint16_t last_strips;               /* strips sent by the last render */
+    uint32_t last_compose_us;           /* sum over the strips of the last render */
+    uint32_t last_compose_strip_max_us; /* slowest strip of the last render */
+    uint32_t compose_strip_peak_us;     /* slowest strip so far; the caller may reset it to 0 */
     uint16_t fps_x10;          /* loop passes that ran ticks, per second x10
                                   (ge_engine_step only; a pass may send 0 strips) */
 } ge_stats_t;

@@ -38,3 +38,28 @@ English supplement: enter() runs again when a scene is uncovered by a pop. A sce
 `ge_input_t` には、今押されているボタン（`held`）、この tick で押されたボタン（`pressed`）、この tick で離されたボタン（`released`）、タッチの状態が入ります。ボタンの名前は `GE_BTN_*` です。
 
 M1 の時点で実機が読む入力は、BOOT ボタン（`GE_BTN_START` に割り当て）だけです。タッチと外付けボタンは M2 で追加します。
+
+## Stats
+
+`engine->stats`（`ge_stats_t`）に、ループと描画の数字が入ります。時計のない書き出しとテストでは、時間の項目は 0 です。
+
+| 項目 | 内容 |
+| --- | --- |
+| `fps_x10` | 1 秒あたりのフレーム数の 10 倍（`ge_engine_step()` だけが更新） |
+| `last_render_us` | 直前のフレームの描画時間。合成と、送り終わるのを待つ時間を含む |
+| `last_strips` | 直前のフレームで送った帯の数 |
+| `last_compose_us` | 直前のフレームの合成時間の合計（`ge_gfx_render_strip()` だけ。送る時間と待ち時間は含まない） |
+| `last_compose_strip_max_us` | 直前のフレームで、合成にいちばん時間がかかった帯の時間 |
+| `compose_strip_peak_us` | これまでで、合成にいちばん時間がかかった帯の時間。呼び出し側が 0 に戻してよい |
+| `strips_sent`、`frames`、`ticks`、`dropped_ticks` | 起動からの累計 |
+
+DMA があると、帯 N を送っている間に帯 N+1 を合成します。帯 1 本の合成が帯 1 本を送る時間（40MHz で約 2.05ms、80MHz で約 1.03ms）より短ければ、描画時間はほぼ送る時間で決まります。長い帯があると、その分だけフレームが遅くなります。
+
+English supplement: with DMA, frame time ≈ bus time as long as each strip composes faster than one strip transfer; compare `last_compose_strip_max_us` with that figure.
+
+デモ（`main/main.c`）は 5 秒ごとに 2 行のログを出し、2 行目に合成時間を出します。`peak` はその 5 秒間の最大で、ログを出した後に 0 に戻します。
+
+```text
+I (...) main: fps 59.2, render 16828 us, strips 4179225, dropped ticks 0
+I (...) main: compose ... us / 15 strips, per strip avg ... max ... peak ... us
+```

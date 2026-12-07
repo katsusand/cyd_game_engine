@@ -60,6 +60,7 @@ CYD は同じ型番でも、パネルの種類や部品の品質に個体差が�
 - SPI の書き込みクロックは、esp32_project の実機で動いている 40MHz を既定値にする。80MHz などは、計測して問題がない個体で各自が選ぶ設定にとどめる
 - DMA が問題を起こす個体では、menuconfig で切れるようにしておく。コードは DMA なしでも動く
 - fps の目標は余裕を持たせる。全画面を描き直す場面は 30fps、1 フレームの処理時間は 33ms の枠を使い切らない前提で設計する
+- 80MHz を選んだ個体では、全画面を描き直す場面で 50fps を目安にする。全画面の 60fps は目標にしない（2026-12-07 に決定。80MHz でも合成と転送の余裕が約 1ms しかないため。[m1_demo.md](m1_demo.md#compose-time)）
 - ゲームは処理落ちしても壊れないようにする。ループは遅れた tick を最大 2 回まで追いかけ、残りは捨てる（[ge_core.md](ge_core.md)）
 
 English supplement: defaults stay at device-proven values. Faster settings are opt-in per unit after measuring.

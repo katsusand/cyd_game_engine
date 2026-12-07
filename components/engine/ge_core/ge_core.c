@@ -149,6 +149,8 @@ void ge_engine_render(ge_engine_t *engine)
     int64_t start = now_us(engine);
     p->frame_begin(p->ctx);
     uint32_t sent = 0;
+    uint32_t compose_sum = 0;
+    uint32_t compose_max = 0;
     for (int s = 0; s < GE_STRIP_COUNT; ++s) {
         if (!(mask & (1u << s))) {
             continue;
@@ -156,7 +158,13 @@ void ge_engine_render(ge_engine_t *engine)
         /* The buffer used two pushes ago is free: the push in between
            waited for it. */
         ge_pixel_t *buf = engine->strip_[sent & 1u];
+        int64_t compose_start = now_us(engine);
         ge_gfx_render_strip(&engine->gfx, s, buf);
+        uint32_t compose = (uint32_t)(now_us(engine) - compose_start);
+        compose_sum += compose;
+        if (compose > compose_max) {
+            compose_max = compose;
+        }
         p->push_strip(p->ctx, s * GE_STRIP_H, buf);
         ++sent;
     }
@@ -164,6 +172,12 @@ void ge_engine_render(ge_engine_t *engine)
     engine->stats.frames++;
     engine->stats.strips_sent += sent;
     engine->stats.last_render_us = (uint32_t)(now_us(engine) - start);
+    engine->stats.last_strips = (uint16_t)sent;
+    engine->stats.last_compose_us = compose_sum;
+    engine->stats.last_compose_strip_max_us = compose_max;
+    if (compose_max > engine->stats.compose_strip_peak_us) {
+        engine->stats.compose_strip_peak_us = compose_max;
+    }
 }
 
 static void update_fps(ge_engine_t *engine, int64_t now)
