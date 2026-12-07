@@ -291,7 +291,7 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 
 ## Open Questions
 
-- LCD の書き込みクロックの上限（ユーザーの個体の ST7789 で 80MHz が通るか）
+- LCD の書き込みクロックの上限（ユーザーの個体の ST7789 で 80MHz が通るか）。計測するまでは 40MHz、DMA ありを基準にする（[m0_benchmark.md](m0_benchmark.md#baseline-decision)）
 - DMA を有効にしたとき、空きヒープと転送速度がどう変わるか
 - flash を QIO や 80MHz にできるか（rodata の読み出し速度に効く）
 - I2C エキスパンダーの型番（TCA9555 か PCF8574 か）と、ボタンの数

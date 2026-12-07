@@ -35,6 +35,18 @@ English supplement: with working DMA overlap, pingpong ≈ max(push, compose); w
 
 クロックと DMA の組み合わせを変えるときは、`./scripts/idf-menuconfig.sh` の `CYD LCD` で `LCD SPI write clock (MHz)` と `Send pixels to the LCD with SPI DMA` を変えてから、もう一度ビルドして書き込みます。
 
+## Baseline Decision
+
+2026-12-07 時点では実機がないため、計測する前に次の設定を基準にして M1 に進みます。
+
+- **SPI 40MHz、DMA あり**（sdkconfig.defaults の既定値）
+- 40MHz は esp32_project の実機で動いている値
+- DMA は esp32_project では使っておらず（`SPI_DMA_DISABLED`）、実機ではまだ確かめていない。表示が崩れるなどの問題が出たら、menuconfig で DMA を切る。コードは DMA なしでもそのまま動く（転送が終わるまで待つだけ）
+- 80MHz は試さない。計測できるようになってから判断する
+- M1 の fps の目標は、全画面を描き直す場面で 30fps とする（40MHz の転送時間 約 31ms から見積もった値）
+
+English supplement: baseline chosen before measuring. 40 MHz is device-proven; DMA is not yet. If DMA misbehaves, turn CYD_LCD_USE_DMA off; no code change is needed.
+
 ## Results
 
 実機で測った値をここに記録します。
