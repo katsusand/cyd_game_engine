@@ -42,7 +42,7 @@ constexpr bool LCD_USE_DMA = true;
 constexpr bool LCD_USE_DMA = false;
 #endif
 
-constexpr uint32_t LCD_WRITE_HZ = (uint32_t)CONFIG_CYD_LCD_SPI_WRITE_MHZ * 1000000u;
+constexpr uint32_t LCD_WRITE_HZ = (uint32_t)CONFIG_CYD_LCD_SPI_WRITE_HZ;
 
 spi_host_device_t spi_host_from_config(int host)
 {
@@ -136,8 +136,9 @@ extern "C" esp_err_t cyd_lcd_init(void)
     s_lcd.fillScreen(TFT_BLACK);
     s_lcd.setBrightness(CONFIG_CYD_LCD_BACKLIGHT_BRIGHTNESS);
     s_initialized = true;
-    ESP_LOGI(TAG, "ready: %dx%d, write %u MHz, DMA %s", CYD_LCD_WIDTH, CYD_LCD_HEIGHT,
-             (unsigned)CONFIG_CYD_LCD_SPI_WRITE_MHZ, LCD_USE_DMA ? "on" : "off");
+    ESP_LOGI(TAG, "ready: %dx%d, write %u.%u MHz, DMA %s", CYD_LCD_WIDTH, CYD_LCD_HEIGHT,
+             (unsigned)(LCD_WRITE_HZ / 1000000u), (unsigned)(LCD_WRITE_HZ % 1000000u / 100000u),
+             LCD_USE_DMA ? "on" : "off");
     return ESP_OK;
 }
 

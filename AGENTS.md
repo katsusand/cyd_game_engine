@@ -3,12 +3,12 @@
 This file is for AI assistants; it is kept terse on purpose. Human docs: README.md, docs/.
 
 ## Status
-- M1 (engine core + simulator) done; first device run 2026-12-07: 30 fps, 40 MHz + DMA works on one unit (bus-bound, docs/m0_benchmark.md Results). Design: docs/design.md, milestones M0..M4.
+- M1 (engine core + simulator) done; first device runs 2026-12-07 on one ST7789 unit: 40 MHz + DMA = 30 fps, 80 MHz + DMA = 59.3 fps at 60 Hz (short run only). See docs/m0_benchmark.md Results. Design: docs/design.md, milestones M0..M4.
 
 ## Scope
 - Sprite + tilemap 2D only. No polygons, 3D, affine. No Wi-Fi/settings/launcher stack.
 - Independent of esp32_project: one-time copy of CYD platform code, no sync. Don't add game code to esp32_project.
-- Don't chase hardware limits in defaults (CYD units vary): keep 40 MHz SPI, keep DMA switchable. See design.md "Safety Margin".
+- Don't chase hardware limits in defaults (CYD units vary): keep 40 MHz SPI, keep DMA switchable. SPI clock is a Kconfig choice (80/40/26.7/20 MHz = 80 MHz / n). See design.md "Safety Margin".
 
 ## Layout
 - `components/platform/`: only place that touches hardware / ESP-IDF drivers (`cyd_lcd`, `ge_port_cyd`).

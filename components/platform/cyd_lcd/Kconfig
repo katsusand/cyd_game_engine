@@ -25,14 +25,34 @@ menu "CYD LCD"
             The engine assumes a 320x240 landscape screen. Use 1 or 3 on a
             standard ESP32-2432S028R.
 
-    config CYD_LCD_SPI_WRITE_MHZ
-        int "LCD SPI write clock (MHz)"
-        default 40
-        range 10 80
+    choice CYD_LCD_SPI_WRITE_CLOCK
+        prompt "LCD SPI write clock"
+        default CYD_LCD_SPI_WRITE_40M
         help
-            40 MHz is the known-good value on CYD boards. ST7789 panels often
-            accept 80 MHz; ILI9341 panels usually do not. The actual clock is
-            80 MHz divided by an integer, so values in between round down.
+            The ESP32 SPI clock is 80 MHz divided by an integer, so only these
+            values can be produced. 40 MHz is the known-good default on CYD
+            boards. 80 MHz is opt-in: use it only on a unit where it has been
+            checked (ST7789 panels often accept it; ILI9341 usually does not).
+
+        config CYD_LCD_SPI_WRITE_80M
+            bool "80 MHz (opt-in, check on each unit)"
+
+        config CYD_LCD_SPI_WRITE_40M
+            bool "40 MHz (default)"
+
+        config CYD_LCD_SPI_WRITE_26M
+            bool "26.7 MHz"
+
+        config CYD_LCD_SPI_WRITE_20M
+            bool "20 MHz"
+    endchoice
+
+    config CYD_LCD_SPI_WRITE_HZ
+        int
+        default 80000000 if CYD_LCD_SPI_WRITE_80M
+        default 26666667 if CYD_LCD_SPI_WRITE_26M
+        default 20000000 if CYD_LCD_SPI_WRITE_20M
+        default 40000000
 
     config CYD_LCD_USE_DMA
         bool "Send pixels to the LCD with SPI DMA"

@@ -44,7 +44,7 @@ English supplement: a pushed buffer is owned by the bus until the next push/wait
 | 項目 | 既定値 | 内容 |
 | --- | --- | --- |
 | `CYD_LCD_PANEL_*` | ST7789（sdkconfig.defaults） | パネルの種類 |
-| `CYD_LCD_SPI_WRITE_MHZ` | 40 | 書き込みクロック。実際の値は 80MHz を整数で割った値に切り下がる |
+| `CYD_LCD_SPI_WRITE_80M` / `40M` / `26M` / `20M` | 40M | 書き込みクロック。ESP32 の SPI は 80MHz を整数で割った値しか出せないので、出せる値だけから選ぶ。80M は個体ごとに確かめてから使う |
 | `CYD_LCD_USE_DMA` | y | 無効にすると、`cyd_lcd_push()` は送り終わるまで戻らない |
 | `CYD_LCD_ROTATION` | 1 | 320x240 の横向きになる値（1 か 3）だけが使える |
 

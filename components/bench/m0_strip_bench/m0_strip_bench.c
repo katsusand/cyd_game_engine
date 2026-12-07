@@ -221,8 +221,9 @@ static void run_all_and_report(void)
 
     char header[3][48];
     snprintf(header[0], sizeof(header[0]), "M0 strip bench  CPU %d MHz", CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ);
-    snprintf(header[1], sizeof(header[1]), "SPI %" PRIu32 " MHz  DMA %s  strip 320x%d",
-             cyd_lcd_write_hz() / 1000000u, cyd_lcd_dma_enabled() ? "on" : "off", STRIP_H);
+    snprintf(header[1], sizeof(header[1]), "SPI %" PRIu32 ".%" PRIu32 " MHz  DMA %s  strip 320x%d",
+             cyd_lcd_write_hz() / 1000000u, cyd_lcd_write_hz() % 1000000u / 100000u,
+             cyd_lcd_dma_enabled() ? "on" : "off", STRIP_H);
     snprintf(header[2], sizeof(header[2]), "heap %u KB  DMA largest %u KB",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) / 1024));
