@@ -1,0 +1,299 @@
+# cyd_game_engine Design
+
+この文書は、CYD (ESP32-2432S028R 系) 向けのスプライト型 2D ゲームエンジンの設計メモです。実装前の方針を決めるためのもので、数値のうち「要計測」と書いたものは M0 で実機の値に置き換えます。
+
+English supplement: this is a pre-implementation design note. Figures marked 要計測 (to be measured) are estimates until milestone M0 replaces them with device measurements.
+
+## Goals
+
+- CYD 1 枚（追加の RAM なし）で動く、スプライトとタイルマップの 2D ゲームエンジンを作る
+- 次の 4 種類のゲームを同じエンジンで作れるようにする
+  - 固定画面アクション（シューティング、ブロック崩し、パズル）
+  - スクロールアクション（横または縦スクロール）
+  - RPG / ADV（タイルマップと日本語の会話テキスト）
+  - タッチ主体のカジュアルゲーム
+- Mac 上のシミュレーターで、実機と同じ合成コードを動かして開発できるようにする
+
+## Non-goals
+
+- ポリゴン、3D、回転拡大縮小（アフィン変換）は扱わない
+- Wi-Fi、設定アプリ、アプリランチャーなど、esp32_project の製品向けの仕組みは持ち込まない
+- 汎用 UI フレームワークは作らない。メニューやダイアログはゲーム側でスプライトとテキストレイヤーを使って描く
+
+## Relationship to esp32_project
+
+このリポジトリは esp32_project から独立しています。CYD の基盤コードは必要なものだけをコピーし、コピーした後は esp32_project と同期しません。esp32_project 側にゲーム用の変更を入れることもしません。
+
+English supplement: one-time copy, no ongoing sync in either direction. Fixes found here may be ported back by hand only if they are general CYD fixes.
+
+コピー元と方針は [Reused from esp32_project](#reused-from-esp32_project) にまとめます。
+
+## Hardware Budget
+
+| 項目 | 値 | 備考 |
+| --- | --- | --- |
+| SoC | ESP32 (Xtensa LX6 デュアルコア) | esp32_project は 160MHz。ゲームでは 240MHz にする |
+| 内部 SRAM | 520KB | PSRAM なし。Wi-Fi を使わない構成の空きヒープは 250-300KB 程度の見込み（要計測） |
+| Flash | 4MB, DIO 40MHz | esp32_project の設定。QIO や 80MHz にできるかは基板次第（要計測） |
+| LCD | 320x240 RGB565、SPI2、書き込み 40MHz | パネルは ST7789 または ILI9341。TE（tearing effect）ピンはつながっていない |
+| タッチ | XPT2046、ソフトウェア SPI | シングルタッチのみ |
+| ボタン | BOOT (GPIO0) のみ | 追加のボタンは [Input](#input) を参照 |
+| 音 | GPIO26 からアンプ経由でスピーカー | GPIO26 は内蔵 DAC の出力ピンでもある |
+| SD | SPI3（LCD とは別のバス） | 任意 |
+
+### LCD Transfer Limit
+
+全画面の転送量は 320 x 240 x 2 byte = 153,600 byte（1,228,800 bit）です。
+
+- 40MHz では約 31ms かかるので、全画面を毎フレーム描き直すと **約 30fps が上限** になる
+- 80MHz で書き込めれば約 15ms になる。ST7789 は 80MHz で動く個体が多いが、ILI9341 は仕様上 40MHz 前後が目安（要計測）
+- esp32_project の `LGFX_CYD` は `dma_channel = SPI_DMA_DISABLED`。ゲームでは DMA を有効にして、転送中に CPU が次の帯を合成できるようにする
+
+TE ピンがないので、パネルの走査と同期（VSync）が取れません。速いスクロールではティアリングが見えることがありますが、これは許容します。目立つ場合は帯を送る順序と速度で調整します。
+
+English supplement: no TE line, so tearing is accepted rather than solved.
+
+## Rendering
+
+### Strip Compositing
+
+全画面のフレームバッファ（150KB）は持ちません。画面を横長の帯（strip）に分け、帯ごとに合成して LCD に送ります。
+
+- 帯のサイズは 320x16 の RGB565（10KB）にし、2 本でピンポンする（合計 20KB、DMA 可能な内部 RAM に置く）
+- 帯 A を DMA で送っている間に、CPU が帯 B を合成する
+- 1 フレームは 15 帯。各帯について、そこにかかる BG とスプライトだけを描く
+
+English supplement: two DMA-capable 320x16 RGB565 line buffers, ping-pong. Compose strip N+1 while strip N is on the bus.
+
+この方式はレトロゲーム機のライン単位の合成に近いです。合成の結果はフレームバッファ方式と同じですが、「前のフレームの画素を読み戻す」描き方（加算合成で積み重ねる描き方など）はできません。毎フレーム、全レイヤーをシーンの状態から描き直す前提です。
+
+### Layers
+
+下から順に、次の 3 種類のレイヤーを重ねます。
+
+1. **BG（タイルマップ）**: 最大 2 面。タイルは 8x8 または 16x16 で、面ごとにスクロール量 (x, y) を持つ。2 面あれば遠景と近景で視差スクロールができる
+2. **Sprite**: OAM 風のテーブルで管理する。1 エントリは位置、サイズ、画像 ID、パレット、左右上下の反転、優先度（BG のどの面より前に出すか）
+3. **Text / UI**: 固定位置のテキストとウィンドウ。RPG の会話やスコア表示に使う。スクロールしない
+
+上限の初期値は、スプライト 64 個、1 帯あたりスプライト 32 個です（M1 で計測して見直す）。
+
+### Pixel Formats
+
+- タイルとスプライトは **4bpp か 8bpp のインデックスカラー** で持ち、RGB565 のパレットで色を引く
+  - flash の使用量が RGB565 の 1/4 から 1/2 で済む
+  - パレットを差し替えるだけで、色違いの敵や点滅、フェードを作れる
+- インデックス 0 は透明にする
+- 画像データは flash の rodata に置く（メモリマップで読める）
+- RGB565 の直接カラー画像は、タイトル画面の一枚絵など例外的な用途だけに許す
+
+### Dirty Strips
+
+フレームごとに、変化した帯だけを送ります。
+
+- BG のスクロール量、パレット、タイルの書き換え、テキストの変更があれば、影響する帯を dirty にする
+- スプライトは、前のフレームと今のフレームの矩形の両方が掛かる帯を dirty にする
+- スクロール中は全帯が dirty になるので 30fps 前後、固定画面でスプライトが少しだけ動く場面は 60fps を狙える
+
+English supplement: dirty tracking is per strip, not per pixel. A strip is either fully recomposed and sent, or skipped.
+
+### LovyanGFX Usage
+
+LovyanGFX はパネルドライバとしてだけ使います（初期化、`setWindow`、`pushImageDMA`、バックライト）。合成は自前のコードで行い、`LGFX_Sprite` は使いません。
+
+理由:
+
+- 合成コードを LovyanGFX から切り離しておけば、host テストとシミュレーターで同じコードをそのまま動かせる
+- インデックスカラー、パレット、帯単位の dirty 管理を、ゲーム向けの形で最適化できる
+
+### Performance Notes
+
+- 1 フレームの画素数は 76,800 です。30fps で 2.3M 画素/秒になり、240MHz なら 1 画素あたり約 100 サイクルが使える。レイヤーの重なりを考えても足りる見込み（要計測）
+- 合成の内側のループは IRAM に置く
+- flash の rodata はキャッシュ経由で読むので、DIO 40MHz ではキャッシュミスが高くつく。よく使うタイルを RAM にコピーする仕組みは、計測して必要なら M1 以降に入れる
+
+### Optional: Hardware Scroll
+
+ST7789 と ILI9341 には、パネルの長辺（320 ライン）方向のハードウェアスクロール（VSCRDEF / VSCSAD）があります。横向きで使う CYD では、これが **横スクロール** になります。
+
+これを使えば、横スクロールのときに新しく見える列だけを送ればよくなります。ただしスプライトや固定のテキストと組み合わせるのが難しいので、基本設計には含めません。横スクロールの性能が足りないときの選択肢として残します。
+
+## Game Loop
+
+- ゲームタスクは 1 つで、core 1 に固定する。Wi-Fi を使わないので、core 0 は入力と音のタスクに使う
+- 固定タイムステップで回す。初期値は 30Hz、ゲームごとに 60Hz も選べる
+- 1 ティックの流れ: `input poll -> update(dt) -> render`
+  - `update` はゲームの状態だけを変え、描画しない
+  - `render` は状態からレイヤー（スプライトテーブル、BG のスクロール量など）を組み立て、エンジンが帯を合成して送る
+- 処理が間に合わないフレームは、update を最大 2 回まで追いかけて実行し、render は 1 回だけにする（処理落ちをスローモーションにしないため）
+- シーン（タイトル、ゲーム本体、メニューなど）はスタックで管理する。`enter`、`update`、`render`、`leave` を持つ
+
+English supplement: single game task pinned to core 1; fixed-step update decoupled from render; scene stack with enter/update/render/leave.
+
+## Input
+
+`ge_input` は、ゲームに対して次の 2 つだけを見せる抽象にします。
+
+- ボタンのビットマスク（上下左右、A、B、Start、Select など）。「今押されている」「今フレームで押された」「今フレームで離された」の 3 つ
+- タッチの状態（押されているか、補正済みの座標）
+
+入力元（backend）は差し替えられるようにし、複数を同時に有効にしてビットマスクを OR で合成します。
+
+| backend | 内容 | 時期 |
+| --- | --- | --- |
+| touch pad | 画面上の領域を方向キーやボタンとみなす仮想パッド | M2 |
+| boot | BOOT ボタンを 1 つのボタン（Start など）に割り当てる | M2 |
+| i2c expander | 外付けボタンを I2C の GPIO エキスパンダー経由で読む | M2 |
+| uart | 別のマイコンからボタンの状態を受け取る | 必要になったら |
+| sim keyboard | シミュレーターでキーボードをボタンにする | M1 |
+
+### Touch Pad Constraint
+
+XPT2046 はシングルタッチです。「方向キーを押しながら A ボタン」のような同時押しはできません。2 点を押すと、2 点の中間あたりの座標が返ることがあります。アクションゲームでタッチパッドだけを使う場合は、この制約を前提に設計してください（例: 移動はタッチ、攻撃は自動）。
+
+### External Buttons: I2C vs UART
+
+外付けボタンは、**I2C の GPIO エキスパンダー** を推奨します。
+
+- CYD で空いている GPIO は少ないが、I2C なら 2 本（SDA、SCL）で 8 から 16 個のボタンを読める
+- 候補の IC は TCA9555（16 ビット）と PCF8574（8 ビット）。どちらも入手しやすいモジュールがある
+- 400kHz なら、16 ビットを 1 回読むのは 0.1ms 程度。毎フレームのポーリングで十分速い
+- 割り込み（INT）出力を使えば、押されたときだけ読むこともできる
+- ESP32 側は IDF 標準の I2C ドライバだけで済み、相手側にファームウェアは要らない
+
+UART は、相手側にもう 1 つマイコンとそのファームウェアが要ります。代わりに、アナログスティック、多数のボタン、無線コントローラーの受信機など、ボタン以外の入力も相手側でまとめて送れます。ボタンを増やすだけなら I2C の方が簡単なので、UART はボタン以外の入力が欲しくなったときの選択肢として残します。
+
+English supplement: I2C expander is the default. UART is reserved for richer controllers that need their own MCU.
+
+ピン割り当ての案（**実機の基板で要確認**）:
+
+| 信号 | GPIO | コネクタ | 注意 |
+| --- | --- | --- | --- |
+| SDA | 27 | CN1 | 外付けのプルアップ（4.7kΩ 程度）が要る。モジュールに付いていることが多い |
+| SCL | 22 | CN1 / P3 | 同上 |
+| INT（任意） | 35 | P3 | 入力専用ピンで内部プルアップがないので、外付けのプルアップが要る |
+
+GPIO21 は P3 に出ていますが、LCD のバックライトに使っているので使いません。
+
+## Audio
+
+- 最初は esp32_project の `cyd_speaker` をそのまま使う（LEDC PWM の矩形波で、同時に 1 音）
+- エンジン側に効果音のシーケンサー（`ge_audio`）を作り、効果音を ID で鳴らせるようにする。同時に鳴らせるのは 1 音なので、優先度の高い音が割り込む方式にする
+- BGM と効果音を同時に鳴らしたくなったら、GPIO26 の内蔵 DAC を連続出力（I2S 経由）で使い、8bit の多チャンネルミキサー（矩形波、三角波、ノイズ、短いサンプル）に置き換える。これは M3 で判断する
+
+English supplement: start with the single-voice LEDC speaker; a DAC-based mixer is a later, separate step.
+
+## Assets
+
+ビルド時に変換します。ゲームの実行中に画像やマップを解析することはしません。
+
+- `tools/asset_conv`（Python）を用意する
+  - PNG（インデックスカラー）からタイル、スプライト、パレットに変換する
+  - Tiled の JSON からタイルマップに変換する
+  - 出力は C の配列（`const` で rodata に置く）
+- アセットが大きくなって、コードの変更のたびの再ビルドや書き込みが重くなったら、アセットを専用の flash パーティションに置き、`esp_partition_mmap` で読む方式に移る
+- 日本語フォントは、ゲームで使う文字だけを抜き出したビットマップフォントをビルド時に生成する
+  - esp32_project の UI フォント（約 1.4MB）は持ち込まない
+  - フォントのライセンス（OFL など）は、使うフォントを決めるときに確認する
+
+## Storage
+
+- セーブデータ、ハイスコア、タッチ補正の値は NVS に置く
+- NVS の namespace とキーの一覧は、このリポジトリで新しく決める（esp32_project の `nvs_schema` は持ち込まない）
+- SD カードは任意。ゲームのアセットやリプレイを SD から読む使い方は、必要になったら検討する
+
+## Simulator
+
+`tools/sim` で、Mac 上でゲームを動かします。
+
+- SDL2 と LovyanGFX の `LGFX_SDL` を使う（esp32_project の `tools/cyd_sim` と同じ構成）
+- エンジンの合成コードとゲームのコードは実機と同じものをコンパイルする。違うのは、帯を LCD に送る部分と入力元だけにする
+- キーボードをボタンの入力元にし、マウスをタッチにする
+- `--export DIR` で指定したフレームを PNG に書き出す。PNG を byte 単位で比較して、描画が変わっていないことを確かめる（回帰テスト）
+- 入力を記録して再生する機能があれば、同じ入力から同じフレームを再現できる。M1 以降で検討する
+
+## Repository Layout
+
+```text
+cyd_game_engine/
+  components/
+    platform/      CYD のハードウェア層（esp32_project からコピーしたもの）
+      cyd_lcd/          LGFX_CYD クラス、パネル選択の Kconfig、帯の DMA 転送
+      xpt2046_softspi/  タッチの読み取り
+      touch_cal/        タッチ補正の計算と NVS 保存
+      cyd_speaker/      LEDC の矩形波
+      cyd_status_led/   RGB LED
+      lovyangfx_wrapper/
+    engine/        ゲームエンジン本体（ge_ で始まる）
+      ge_core/     ゲームループ、シーンスタック、時間
+      ge_gfx/      レイヤー、帯合成、dirty 管理（ハードウェアに依存しない）
+      ge_input/    入力の抽象と各 backend
+      ge_audio/    効果音のシーケンサー
+      ge_assets/   アセットの形式の定義と読み出し
+  games/
+    <name>/        ゲームごとのコードとアセット
+  main/            どのゲームを起動するかを選ぶ
+  third_party/
+    lovyangfx_upstream/  git submodule
+  tools/
+    asset_conv/
+    sim/
+  test/host/
+  docs/
+```
+
+`ge_gfx` はハードウェアに依存しないようにして、host テストとシミュレーターでそのまま動かします。ハードウェアに触るのは `components/platform/` だけです。
+
+English supplement: engine/ must not include ESP-IDF driver headers; only platform/ touches hardware. This keeps ge_gfx host-testable.
+
+## Reused from esp32_project
+
+コピー元は esp32_project の main ブランチ（e8bb9a5 時点）です。ライセンスは両方とも Apache-2.0 です。
+
+| コピー元 | 方針 |
+| --- | --- |
+| `components/support/lovyangfx_wrapper/` | そのままコピー |
+| `components/platform/xpt2046_softspi/` | そのままコピー（依存は GPIO と ROM だけ） |
+| `components/platform/cyd_speaker/` | そのままコピー。`app_diagnostics` への依存は外す |
+| `components/platform/cyd_status_led/` | そのままコピー。`app_diagnostics` への依存は外す |
+| `components/platform/cyd_display/cyd_display.cpp` の `LGFX_CYD` クラス | 約 60 行だけ取り出して `cyd_lcd` にする。DMA を有効にする |
+| `components/platform/cyd_display/Kconfig` | パネルの種類、ピン、offset、色順、反転の設定だけを残す |
+| `components/platform/cyd_input/` の `touch_calibration_logic.c` | 補正の計算部分だけをコピー（host テストも一緒に） |
+| `sdkconfig.defaults`、`partitions.csv` | 雛形にする。Wi-Fi と UI フォントの設定は消し、パーティションは app と assets の配分を見直す |
+| `scripts/idf-*.sh`、`test/host/run.sh` | 雛形にする |
+| `third_party/lovyangfx_upstream` | 同じ URL を submodule として追加する |
+
+持ち込まないもの: `cyd_display` 本体（画面モデル、キュー、widget の描画）、`cyd_input` 本体（イベントキューのタスク）、`cyd_ui`、`cyd_ui_fonts`、`app_shell`、`app_launcher`、Wi-Fi、時刻同期、設定アプリ、`nvs_schema`、`nvs_health`。
+
+## Memory Budget
+
+初期の見積もりです。M0 と M1 で実測値に置き換えます。
+
+| 用途 | 見積もり | 備考 |
+| --- | --- | --- |
+| 帯バッファ x2 | 20KB | DMA 可能な内部 RAM |
+| スプライトテーブル | 1KB | 64 エントリ x 16 byte |
+| BG タイルマップ x2 | 16KB | 64x64 タイル x 2 byte x 2 面。大きいマップは flash に置き、表示範囲だけ RAM に持つ |
+| パレット | 1KB | 16 色 x 16 本 x 2 byte |
+| テキストレイヤー | 2KB | 40x15 文字 + 属性 |
+| 音 | 2KB | ミキサーにすると DMA バッファでさらに数 KB 増える |
+| タスクのスタック | 20KB | ゲーム 12KB、入力 4KB、音 4KB |
+| 合計 | 約 62KB | 残りの約 200KB をゲームの状態に使える見込み |
+
+## Milestones
+
+| 段階 | 内容 | 終わりの条件 |
+| --- | --- | --- |
+| M0 | リポジトリの骨組み、`cyd_lcd`、帯の DMA 転送 | 実機で全画面を何 fps で送れるか測る（40MHz、80MHz、DMA の有無）。空きヒープを測る |
+| M1 | `ge_gfx`（BG、スプライト、テキスト）、`ge_core`、シミュレーター | シミュレーターと実機で同じデモが動く。host テストで合成結果を確かめる |
+| M2 | `ge_input`（タッチパッド、BOOT、I2C エキスパンダー） | 実機で外付けボタンを読める |
+| M3 | `ge_audio` | 効果音を鳴らせる。BGM の方式を決める |
+| M4 | サンプルゲーム | 固定画面シューター、横スクロール、RPG の会話デモがそれぞれ動く |
+
+## Open Questions
+
+- LCD の書き込みクロックの上限（ユーザーの個体の ST7789 で 80MHz が通るか）
+- DMA を有効にしたとき、空きヒープと転送速度がどう変わるか
+- flash を QIO や 80MHz にできるか（rodata の読み出し速度に効く）
+- I2C エキスパンダーの型番（TCA9555 か PCF8574 か）と、ボタンの数
+- BGM を鳴らすか。鳴らすなら DAC のミキサーを作るか
+- 日本語フォントに何を使うか（ライセンスと文字数）
