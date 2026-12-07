@@ -6,7 +6,7 @@
 
 ## What It Measures
 
-`main/main.c` は、次の 4 つをそれぞれ 60 フレームずつ測ります。
+`components/bench/m0_strip_bench` は、次の 4 つをそれぞれ 60 フレームずつ測ります。
 
 | 名前 | 内容 | わかること |
 | --- | --- | --- |
@@ -24,6 +24,8 @@ English supplement: with working DMA overlap, pingpong ≈ max(push, compose); w
 計測が終わると、結果が画面とシリアルログに出ます。BOOT を押すとスクロールのデモになり、2 秒ごとに fps をログに出します。もう一度 BOOT を押すと計測をやり直します。
 
 ## How To Run
+
+M1 からは、既定ではデモが起動します。ベンチマークを動かすときは、`./scripts/idf-menuconfig.sh` の `Game app` で `M0 strip benchmark` を選んでからビルドします。
 
 ```bash
 ./scripts/idf-build.sh

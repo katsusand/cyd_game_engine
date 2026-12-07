@@ -1,0 +1,20 @@
+menu "Game app"
+
+    choice APP_SELECT
+        prompt "What the firmware runs"
+        default APP_M1_DEMO
+
+        config APP_M1_DEMO
+            bool "M1 demo (engine sample)"
+
+        config APP_M0_STRIP_BENCH
+            bool "M0 strip benchmark (docs/m0_benchmark.md)"
+    endchoice
+
+    config APP_TICK_HZ
+        int "Game ticks per second"
+        default 30
+        range 10 60
+        depends on APP_M1_DEMO
+
+endmenu

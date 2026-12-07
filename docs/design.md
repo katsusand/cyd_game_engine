@@ -53,6 +53,17 @@ TE ピンがないので、パネルの走査と同期（VSync）が取れませ
 
 English supplement: no TE line, so tearing is accepted rather than solved.
 
+### Safety Margin
+
+CYD は同じ型番でも、パネルの種類や部品の品質に個体差があります。そのため、ハードウェアの限界を狙った設定は既定値にしません。
+
+- SPI の書き込みクロックは、esp32_project の実機で動いている 40MHz を既定値にする。80MHz などは、計測して問題がない個体で各自が選ぶ設定にとどめる
+- DMA が問題を起こす個体では、menuconfig で切れるようにしておく。コードは DMA なしでも動く
+- fps の目標は余裕を持たせる。全画面を描き直す場面は 30fps、1 フレームの処理時間は 33ms の枠を使い切らない前提で設計する
+- ゲームは処理落ちしても壊れないようにする。ループは遅れた tick を最大 2 回まで追いかけ、残りは捨てる（[ge_core.md](ge_core.md)）
+
+English supplement: defaults stay at device-proven values. Faster settings are opt-in per unit after measuring.
+
 ## Rendering
 
 ### Strip Compositing
@@ -218,6 +229,7 @@ cyd_game_engine/
   components/
     platform/      CYD のハードウェア層（esp32_project からコピーしたもの）
       cyd_lcd/          LGFX_CYD クラス、パネル選択の Kconfig、帯の DMA 転送
+      ge_port_cyd/      ge_core の ge_platform_t を CYD で実装したもの
       xpt2046_softspi/  タッチの読み取り
       touch_cal/        タッチ補正の計算と NVS 保存
       cyd_speaker/      LEDC の矩形波
@@ -229,9 +241,11 @@ cyd_game_engine/
       ge_input/    入力の抽象と各 backend
       ge_audio/    効果音のシーケンサー
       ge_assets/   アセットの形式の定義と読み出し
+    bench/
+      m0_strip_bench/   M0 のベンチマーク（menuconfig で選んで起動する）
   games/
     <name>/        ゲームごとのコードとアセット
-  main/            どのゲームを起動するかを選ぶ
+  main/            どのゲームを起動するかを選ぶ（menuconfig の Game app）
   third_party/
     lovyangfx_upstream/  git submodule
   tools/
@@ -284,7 +298,7 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 | 段階 | 内容 | 終わりの条件 |
 | --- | --- | --- |
 | M0 | リポジトリの骨組み、`cyd_lcd`、帯の DMA 転送 | 実機で全画面を何 fps で送れるか測る（40MHz、80MHz、DMA の有無）。空きヒープを測る。手順と結果は [m0_benchmark.md](m0_benchmark.md) |
-| M1 | `ge_gfx`（BG、スプライト、テキスト）、`ge_core`、シミュレーター | シミュレーターと実機で同じデモが動く。host テストで合成結果を確かめる |
+| M1 | `ge_gfx`（BG、スプライト、テキスト）、`ge_core`、シミュレーター | シミュレーターと実機で同じデモが動く。host テストで合成結果を確かめる。詳細は [ge_gfx.md](ge_gfx.md)、[ge_core.md](ge_core.md)、[sim.md](sim.md) |
 | M2 | `ge_input`（タッチパッド、BOOT、I2C エキスパンダー） | 実機で外付けボタンを読める |
 | M3 | `ge_audio` | 効果音を鳴らせる。BGM の方式を決める |
 | M4 | サンプルゲーム | 固定画面シューター、横スクロール、RPG の会話デモがそれぞれ動く |

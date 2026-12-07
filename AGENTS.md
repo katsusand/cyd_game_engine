@@ -3,26 +3,31 @@
 This file is for AI assistants; it is kept terse on purpose. Human docs: README.md, docs/.
 
 ## Status
-- M0 in progress. Design: docs/design.md. Follow its milestones (M0..M4).
+- M1 (engine core + simulator) done in code; device run pending. Design: docs/design.md, milestones M0..M4.
 
 ## Scope
 - Sprite + tilemap 2D only. No polygons, 3D, affine. No Wi-Fi/settings/launcher stack.
 - Independent of esp32_project: one-time copy of CYD platform code, no sync. Don't add game code to esp32_project.
+- Don't chase hardware limits in defaults (CYD units vary): keep 40 MHz SPI, keep DMA switchable. See design.md "Safety Margin".
 
 ## Layout
-- `components/platform/`: only place that touches hardware / ESP-IDF drivers.
-- `components/engine/ge_*`: no driver headers; `ge_gfx` must build on host and in the simulator.
+- `components/platform/`: only place that touches hardware / ESP-IDF drivers (`cyd_lcd`, `ge_port_cyd`).
+- `components/engine/ge_*`: pure C, no ESP-IDF headers (except `ESP_PLATFORM`-guarded `IRAM_ATTR`). Must build on host and in the simulator.
+- `games/<name>`: pure C on top of `ge_core`; shared by device and simulator.
+- `components/bench/m0_strip_bench`: keep it; the user will run it later. Selected via menuconfig "Game app".
+- `main/`: picks the app (Kconfig `APP_M1_DEMO` / `APP_M0_STRIP_BENCH`).
 - `third_party/lovyangfx_upstream` is a git submodule; don't edit, bump it.
 
 ## ESP-IDF
 - Pinned to ESP-IDF v5.5.6 (EIM-managed), same as esp32_project.
-- `idf.py` is not on PATH. Prefer the wrappers (copied from esp32_project): `./scripts/idf-build.sh`, `./scripts/idf-menuconfig.sh`, `./scripts/idf-flash-monitor.sh PORT`, `./scripts/idf-env.sh <idf.py args>`.
+- `idf.py` is not on PATH. Prefer the wrappers: `./scripts/idf-build.sh`, `./scripts/idf-menuconfig.sh`, `./scripts/idf-flash-monitor.sh PORT`, `./scripts/idf-env.sh <idf.py args>`.
 - Direct use: `source ~/.espressif/tools/activate_idf_v5.5.6.sh || true` (may exit non-zero; never chain with `&&` under `set -e`), then `python "$IDF_PATH/tools/idf.py" ...`.
-- `main/` is currently the M0 strip benchmark (docs/m0_benchmark.md).
+- To try other Kconfig values without touching `sdkconfig`, build into a scratch dir: `./scripts/idf-env.sh -B DIR -D SDKCONFIG=DIR/sdkconfig -D "SDKCONFIG_DEFAULTS=$PWD/sdkconfig.defaults;EXTRA" build`.
 
-## Verify (planned)
-- Host tests: `test/host/`.
-- Rendering: `tools/sim --export DIR`; compare PNGs byte-for-byte.
+## Verify
+- Host tests: `bash test/host/run.sh` (ASan/UBSan on).
+- Simulator: `cmake -S tools/sim -B tools/sim/build -G Ninja && ninja -C tools/sim/build`.
+- Rendering: `tools/sim/build/cyd_game_sim --export DIR --frames ... --input TICK=BUTTONS`; compare exports byte-for-byte (`diff -r`). See docs/sim.md.
 - Hardware checks are done by the user; put a device checklist in each PR.
 
 ## Docs style

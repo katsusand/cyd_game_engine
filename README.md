@@ -2,7 +2,9 @@
 
 CYD (ESP32-2432S028R 系) 向けの、スプライトとタイルマップによる 2D ゲームエンジンです。
 
-設計は [docs/design.md](docs/design.md) にまとめています。今は M0 の段階で、`main/` は帯の転送速度を測るベンチマークです（[docs/m0_benchmark.md](docs/m0_benchmark.md)）。
+設計は [docs/design.md](docs/design.md) にまとめています。今は M1 の段階で、既定ではエンジンのデモ（[docs/m1_demo.md](docs/m1_demo.md)）が起動します。M0 の転送ベンチマーク（[docs/m0_benchmark.md](docs/m0_benchmark.md)）は menuconfig の `Game app` で選べます。
+
+Mac 上のシミュレーターは [docs/sim.md](docs/sim.md)、host テストは `bash test/host/run.sh` です。
 
 ```bash
 ./scripts/idf-build.sh
@@ -12,7 +14,7 @@ CYD (ESP32-2432S028R 系) 向けの、スプライトとタイルマップによ
 ./scripts/idf-flash-monitor.sh /dev/cu.usbserial-XXXX
 ```
 
-English supplement: early stage (M0). Targets ESP-IDF v5.5.6 and an ESP32 CYD-class board with 4 MB flash and no PSRAM.
+English supplement: early stage (M1). Targets ESP-IDF v5.5.6 and an ESP32 CYD-class board with 4 MB flash and no PSRAM.
 
 ## License
 
