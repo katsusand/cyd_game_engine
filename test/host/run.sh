@@ -41,4 +41,41 @@ run_case "ge_gfx compositor" "${BUILD_DIR}/test_ge_gfx"
     -o "${BUILD_DIR}/test_ge_core"
 run_case "ge_core loop" "${BUILD_DIR}/test_ge_core"
 
+# ge_font: glyph pixels through the compositor
+"${CC}" "${CFLAGS[@]}" -I"${ENGINE}/ge_gfx/include" -I"${ENGINE}/ge_font/include" \
+    "${ENGINE}/ge_gfx/ge_gfx.c" "${ENGINE}/ge_font/ge_font.c" "${SCRIPT_DIR}/test_ge_font.c" \
+    -o "${BUILD_DIR}/test_ge_font"
+run_case "ge_font" "${BUILD_DIR}/test_ge_font"
+
+TOUCH_CAL="${ENGINE}/ge_touch_cal"
+
+# ge_touch_cal: calibration math and checks (copied from esp32_project)
+"${CC}" "${CFLAGS[@]}" -I"${TOUCH_CAL}/include" \
+    "${TOUCH_CAL}/touch_calibration_logic.c" "${SCRIPT_DIR}/test_touch_calibration_logic.c" \
+    -o "${BUILD_DIR}/test_touch_calibration_logic"
+run_case "touch calibration logic" "${BUILD_DIR}/test_touch_calibration_logic"
+
+# ge_touch_cal: raw -> screen mapping
+"${CC}" "${CFLAGS[@]}" -I"${TOUCH_CAL}/include" \
+    "${TOUCH_CAL}/touch_calibration_logic.c" "${TOUCH_CAL}/ge_touch_map.c" "${SCRIPT_DIR}/test_ge_touch_map.c" \
+    -o "${BUILD_DIR}/test_ge_touch_map"
+run_case "ge_touch_map" "${BUILD_DIR}/test_ge_touch_map"
+
+# ge_touch_cal: the calibration scene end to end
+"${CC}" "${CFLAGS[@]}" -I"${ENGINE}/ge_gfx/include" -I"${ENGINE}/ge_core/include" \
+    -I"${ENGINE}/ge_font/include" -I"${TOUCH_CAL}/include" \
+    "${ENGINE}/ge_gfx/ge_gfx.c" "${ENGINE}/ge_core/ge_core.c" "${ENGINE}/ge_font/ge_font.c" \
+    "${TOUCH_CAL}/touch_calibration_logic.c" "${TOUCH_CAL}/ge_touch_map.c" \
+    "${TOUCH_CAL}/ge_touch_cal_scene.c" "${SCRIPT_DIR}/test_ge_touch_cal_scene.c" \
+    -o "${BUILD_DIR}/test_ge_touch_cal_scene"
+run_case "ge_touch_cal scene" "${BUILD_DIR}/test_ge_touch_cal_scene"
+
+PLAT="${PROJECT_ROOT}/components/platform"
+
+# cyd_buttons_i2c: I2C expander init/read descriptors and decode
+"${CC}" "${CFLAGS[@]}" -I"${PLAT}/cyd_buttons_i2c/include" \
+    "${PLAT}/cyd_buttons_i2c/cyd_buttons_i2c_logic.c" "${SCRIPT_DIR}/test_cyd_buttons_i2c_logic.c" \
+    -o "${BUILD_DIR}/test_cyd_buttons_i2c_logic"
+run_case "cyd_buttons_i2c logic" "${BUILD_DIR}/test_cyd_buttons_i2c_logic"
+
 exit "${status}"

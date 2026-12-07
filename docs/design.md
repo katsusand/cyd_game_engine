@@ -143,7 +143,7 @@ English supplement: single game task pinned to core 1; fixed-step update decoupl
 
 ## Input
 
-`ge_input` は、ゲームに対して次の 2 つだけを見せる抽象にします。
+`ge_input` は（独立したコンポーネントではなく、`ge_core` の入力処理と各入力元の部品をまとめた呼び名です。[ge_input.md](ge_input.md)）、ゲームに対して次の 2 つだけを見せる抽象にします。
 
 - ボタンのビットマスク（上下左右、A、B、Start、Select など）。「今押されている」「今フレームで押された」「今フレームで離された」の 3 つ
 - タッチの状態（押されているか、補正済みの座標）
@@ -154,7 +154,7 @@ English supplement: single game task pinned to core 1; fixed-step update decoupl
 | --- | --- | --- |
 | touch pad | 画面上の領域を方向キーやボタンとみなす仮想パッド | M2 |
 | boot | BOOT ボタンを 1 つのボタン（Start など）に割り当てる | M2 |
-| i2c expander | 外付けボタンを I2C の GPIO エキスパンダー経由で読む | M2 |
+| i2c expander | 外付けボタンを I2C の GPIO エキスパンダー（PCF8574、TCA9555、MCP23017）経由で読む | M2 |
 | uart | 別のマイコンからボタンの状態を受け取る | 必要になったら |
 | sim keyboard | シミュレーターでキーボードをボタンにする | M1 |
 
@@ -167,7 +167,7 @@ XPT2046 はシングルタッチです。「方向キーを押しながら A ボ
 外付けボタンは、**I2C の GPIO エキスパンダー** を推奨します。
 
 - CYD で空いている GPIO は少ないが、I2C なら 2 本（SDA、SCL）で 8 から 16 個のボタンを読める
-- 候補の IC は TCA9555（16 ビット）と PCF8574（8 ビット）。どちらも入手しやすいモジュールがある
+- 候補の IC は TCA9555（16 ビット）、MCP23017（16 ビット）、PCF8574（8 ビット）。どれも入手しやすいモジュールがある。M2 では 3 つとも Kconfig で選べる（[ge_input.md](ge_input.md#external-buttons-i2c-expander)）
 - 400kHz なら、16 ビットを 1 回読むのは 0.1ms 程度。毎フレームのポーリングで十分速い
 - 割り込み（INT）出力を使えば、押されたときだけ読むこともできる
 - ESP32 側は IDF 標準の I2C ドライバだけで済み、相手側にファームウェアは要らない
@@ -211,6 +211,11 @@ English supplement: start with the single-voice LEDC speaker; a DAC-based mixer 
 
 - セーブデータ、ハイスコア、タッチ補正の値は NVS に置く
 - NVS の namespace とキーの一覧は、このリポジトリで新しく決める（esp32_project の `nvs_schema` は持ち込まない）
+
+  | namespace | キー | 内容 |
+  | --- | --- | --- |
+  | `ge_input` | `touch_cal` | タッチ補正。`uint16_t[8]` の blob（[ge_input.md](ge_input.md#touch-calibration)） |
+
 - SD カードは任意。ゲームのアセットやリプレイを SD から読む使い方は、必要になったら検討する
 
 ## Simulator
@@ -232,14 +237,15 @@ cyd_game_engine/
       cyd_lcd/          LGFX_CYD クラス、パネル選択の Kconfig、帯の DMA 転送
       ge_port_cyd/      ge_core の ge_platform_t を CYD で実装したもの
       xpt2046_softspi/  タッチの読み取り
-      touch_cal/        タッチ補正の計算と NVS 保存
+      cyd_buttons_i2c/  I2C エキスパンダーの外付けボタン（PCF8574、TCA9555、MCP23017）
       cyd_speaker/      LEDC の矩形波
       cyd_status_led/   RGB LED
       lovyangfx_wrapper/
     engine/        ゲームエンジン本体（ge_ で始まる）
       ge_core/     ゲームループ、シーンスタック、時間
       ge_gfx/      レイヤー、帯合成、dirty 管理（ハードウェアに依存しない）
-      ge_input/    入力の抽象と各 backend
+      ge_font/     TEXT レイヤー用の内蔵ビットマップフォント
+      ge_touch_cal/ タッチの生の値から画面座標への変換と、補正の画面（シーン）。補正の計算は touch_calibration_logic
       ge_audio/    効果音のシーケンサー
       ge_assets/   アセットの形式の定義と読み出し
     bench/
@@ -267,12 +273,12 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 | コピー元 | 方針 |
 | --- | --- |
 | `components/support/lovyangfx_wrapper/` | そのままコピー |
-| `components/platform/xpt2046_softspi/` | そのままコピー（依存は GPIO と ROM だけ） |
+| `components/platform/xpt2046_softspi/` | ほぼそのままコピー（依存は GPIO と ROM だけ）。違いは Kconfig `CYD_TOUCH_OFFSET_ROTATION` の既定値が 4 であること |
 | `components/platform/cyd_speaker/` | そのままコピー。`app_diagnostics` への依存は外す |
 | `components/platform/cyd_status_led/` | そのままコピー。`app_diagnostics` への依存は外す |
 | `components/platform/cyd_display/cyd_display.cpp` の `LGFX_CYD` クラス | 約 60 行だけ取り出して `cyd_lcd` にする。DMA を有効にする |
 | `components/platform/cyd_display/Kconfig` | パネルの種類、ピン、offset、色順、反転の設定だけを残す |
-| `components/platform/cyd_input/` の `touch_calibration_logic.c` | 補正の計算部分だけをコピー（host テストも一緒に） |
+| `components/platform/cyd_input/` の `touch_calibration_logic.c` | 補正の計算部分だけをコピー（host テストも一緒に）。`components/engine/ge_touch_cal/` に置いた |
 | `sdkconfig.defaults`、`partitions.csv` | 雛形にする。Wi-Fi と UI フォントの設定は消し、パーティションは app と assets の配分を見直す |
 | `scripts/idf-*.sh`、`test/host/run.sh` | 雛形にする |
 | `third_party/lovyangfx_upstream` | 同じ URL を submodule として追加する |
@@ -300,7 +306,7 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 | --- | --- | --- |
 | M0 | リポジトリの骨組み、`cyd_lcd`、帯の DMA 転送 | 実機で全画面を何 fps で送れるか測る（40MHz、80MHz、DMA の有無）。空きヒープを測る。手順と結果は [m0_benchmark.md](m0_benchmark.md) |
 | M1 | `ge_gfx`（BG、スプライト、テキスト）、`ge_core`、シミュレーター | シミュレーターと実機で同じデモが動く。host テストで合成結果を確かめる。詳細は [ge_gfx.md](ge_gfx.md)、[ge_core.md](ge_core.md)、[sim.md](sim.md) |
-| M2 | `ge_input`（タッチパッド、BOOT、I2C エキスパンダー） | 実機で外付けボタンを読める |
+| M2 | `ge_input`（タッチパッド、BOOT、I2C エキスパンダー、タッチ補正） | 実機で外付けボタンを読める。コードは完了（2026-12-07）、実機の確認はこれから。手順は [ge_input.md](ge_input.md#device-checklist) |
 | M3 | `ge_audio` | 効果音を鳴らせる。BGM の方式を決める |
 | M4 | サンプルゲーム | 固定画面シューター、横スクロール、RPG の会話デモがそれぞれ動く |
 
@@ -309,6 +315,6 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 - LCD の書き込みクロックの上限。ユーザーの ST7789 の 1 台では 80MHz で約 78 分間、表示の崩れも再起動もなく動いた（他の個体はまだ）。既定値は 40MHz、DMA ありのまま（[m0_benchmark.md](m0_benchmark.md#results)）
 - DMA を有効にしたとき、空きヒープと転送速度がどう変わるか（1 台で確認済み: DMA on では転送と合成が重なる。空きヒープは DMA の有無で変わらず 337KB。[m0_benchmark.md](m0_benchmark.md#results)）
 - flash を QIO や 80MHz にできるか（rodata の読み出し速度に効く）
-- I2C エキスパンダーの型番（TCA9555 か PCF8574 か）と、ボタンの数
+- I2C エキスパンダーのどの型番を使うか（M2 では PCF8574、TCA9555、MCP23017 を選べる。モジュールが届いてから決める）と、ボタンの数
 - BGM を鳴らすか。鳴らすなら DAC のミキサーを作るか
 - 日本語フォントに何を使うか（ライセンスと文字数）

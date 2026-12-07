@@ -1,0 +1,53 @@
+menu "CYD I2C buttons"
+
+    choice CYD_BUTTONS_I2C_CHIP
+        prompt "I2C GPIO expander for external buttons"
+        default CYD_BUTTONS_I2C_OFF
+        help
+            Buttons switch to GND (active low). Expander bit 0..11 =
+            UP, DOWN, LEFT, RIGHT, A, B, X, Y, L, R, START, SELECT.
+
+        config CYD_BUTTONS_I2C_OFF
+            bool "Off"
+
+        config CYD_BUTTONS_I2C_PCF8574
+            bool "PCF8574 (8 buttons)"
+
+        config CYD_BUTTONS_I2C_TCA9555
+            bool "TCA9555 (up to 12 buttons used)"
+
+        config CYD_BUTTONS_I2C_MCP23017
+            bool "MCP23017 (up to 12 buttons used)"
+    endchoice
+
+    config CYD_BUTTONS_I2C_ADDR
+        hex "I2C address (7-bit)"
+        default 0x20
+        range 0x08 0x77
+        depends on !CYD_BUTTONS_I2C_OFF
+
+    config CYD_BUTTONS_I2C_SDA_GPIO
+        int "SDA GPIO"
+        default 27
+        range 0 39
+        depends on !CYD_BUTTONS_I2C_OFF
+
+    config CYD_BUTTONS_I2C_SCL_GPIO
+        int "SCL GPIO"
+        default 22
+        range 0 39
+        depends on !CYD_BUTTONS_I2C_OFF
+
+    config CYD_BUTTONS_I2C_CLOCK_HZ
+        int "Bus clock (Hz)"
+        default 400000
+        range 10000 1000000
+        depends on !CYD_BUTTONS_I2C_OFF
+
+    config CYD_BUTTONS_I2C_PORT
+        int "I2C port number"
+        default 0
+        range 0 1
+        depends on !CYD_BUTTONS_I2C_OFF
+
+endmenu

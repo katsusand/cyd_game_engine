@@ -14,7 +14,12 @@
 #include "m0_strip_bench.h"
 #else
 #include "ge_port_cyd.h"
+#include "ge_touch_cal_scene.h"
 #include "m1_demo.h"
+#endif
+
+#if !CONFIG_APP_M0_STRIP_BENCH
+#include "nvs_flash.h"
 #endif
 
 static const char *TAG = "main";
@@ -22,6 +27,21 @@ static const char *TAG = "main";
 #if !CONFIG_APP_M0_STRIP_BENCH
 static ge_engine_t s_engine;
 static ge_platform_t s_platform;
+static ge_touch_cal_scene_t s_cal;
+#endif
+
+#if !CONFIG_APP_M0_STRIP_BENCH
+/* NVS holds the touch calibration (and later saves). Erases and retries when the layout is stale. */
+static void nvs_start(void)
+{
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGW(TAG, "NVS needs erasing (%s)", esp_err_to_name(err));
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(err);
+}
 #endif
 
 static void game_task(void *arg)
@@ -30,11 +50,24 @@ static void game_task(void *arg)
 #if CONFIG_APP_M0_STRIP_BENCH
     m0_strip_bench_run();
 #else
+    nvs_start();
     ge_pixel_t *strip_a = NULL;
     ge_pixel_t *strip_b = NULL;
     ESP_ERROR_CHECK(ge_port_cyd_init(&s_platform, &strip_a, &strip_b));
     ge_engine_init(&s_engine, &s_platform, strip_a, strip_b, CONFIG_APP_TICK_HZ);
-    m1_demo_start(&s_engine);
+    m1_demo_setup(&s_engine);
+    if (ge_port_cyd_touch_cal_needed()) {
+        ESP_LOGI(TAG, "starting touch calibration");
+        ge_touch_cal_scene_init(&s_cal, &(ge_touch_cal_config_t){
+            .geom = *ge_port_cyd_touch_geom(),
+            .check_orientation = true,
+            .save = ge_port_cyd_touch_cal_save,
+            .next = m1_demo_scene(),
+        });
+        ge_engine_start(&s_engine, &s_cal.scene);
+    } else {
+        ge_engine_start(&s_engine, m1_demo_scene());
+    }
     ESP_LOGI(TAG, "M1 demo running at %d ticks/s", CONFIG_APP_TICK_HZ);
     uint32_t last_log_ticks = 0;
     for (;;) {

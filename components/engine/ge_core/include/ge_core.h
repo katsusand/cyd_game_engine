@@ -42,6 +42,10 @@ typedef struct {
     bool touching;
     int16_t touch_x;
     int16_t touch_y;
+    /* Raw XPT2046 values 0..4095 behind touch_x/touch_y, passed through
+       unchanged (the calibration scene needs them). */
+    int16_t touch_raw_x;
+    int16_t touch_raw_y;
 } ge_raw_input_t;
 
 /* What a scene sees: the raw state plus edges against the previous tick. */
@@ -54,7 +58,31 @@ typedef struct {
     bool touch_ended;
     int16_t touch_x;
     int16_t touch_y;
+    int16_t touch_raw_x;
+    int16_t touch_raw_y;
 } ge_input_t;
+
+/*
+ * Virtual touch pad: rectangles on the screen that act as buttons. While the
+ * touch point is inside a zone, that zone's `buttons` count as held (OR-ed
+ * into the platform's held mask before the edges are computed, so pad
+ * buttons get pressed/released like real ones). Zones may overlap; every
+ * zone containing the point counts, so a corner shared by two zones is a
+ * diagonal. The XPT2046 is single touch: two fingers report one point in
+ * between, so a pad cannot do two simultaneous buttons that are far apart.
+ */
+typedef struct {
+    int16_t x, y, w, h;   /* screen pixels; contains x <= px < x + w */
+    uint32_t buttons;     /* GE_BTN_* mask */
+} ge_touchpad_zone_t;
+
+typedef struct {
+    const ge_touchpad_zone_t *zones;
+    int count;
+} ge_touchpad_t;
+
+/* OR of the buttons of every zone containing (x, y); 0 when not touching or pad is NULL. */
+uint32_t ge_touchpad_buttons(const ge_touchpad_t *pad, bool touching, int16_t x, int16_t y);
 
 typedef struct {
     void *ctx;
@@ -120,6 +148,8 @@ struct ge_engine {
     int depth_;
     ge_scene_op_t pending_op_;
     const ge_scene_t *pending_scene_;
+    const ge_touchpad_t *touchpad_;
+    uint32_t tick_hz_;
     uint32_t prev_held_;
     bool prev_touching_;
     int64_t tick_us_;
@@ -152,6 +182,15 @@ bool ge_engine_pop(ge_engine_t *engine);
 bool ge_engine_replace(ge_engine_t *engine, const ge_scene_t *scene);
 
 const ge_scene_t *ge_engine_top(const ge_engine_t *engine);
+
+/* Updates per second given to ge_engine_init() (30 when it was 0). For timeouts counted in ticks. */
+uint32_t ge_engine_tick_hz(const ge_engine_t *engine);
+
+/*
+ * Sets the virtual touch pad (NULL = none). The table must outlive its use;
+ * it is not copied. Takes effect from the next tick.
+ */
+void ge_engine_set_touchpad(ge_engine_t *engine, const ge_touchpad_t *pad);
 
 /*
  * Real-time loop body: runs the ticks that are due (at most

@@ -10,7 +10,33 @@ void ge_engine_init(ge_engine_t *engine, const ge_platform_t *platform, ge_pixel
     engine->platform_ = platform;
     engine->strip_[0] = strip_a;
     engine->strip_[1] = strip_b;
-    engine->tick_us_ = 1000000 / (int64_t)(tick_hz > 0 ? tick_hz : 30);
+    engine->tick_hz_ = tick_hz > 0 ? tick_hz : 30;
+    engine->tick_us_ = 1000000 / (int64_t)engine->tick_hz_;
+}
+
+uint32_t ge_engine_tick_hz(const ge_engine_t *engine)
+{
+    return engine->tick_hz_;
+}
+
+void ge_engine_set_touchpad(ge_engine_t *engine, const ge_touchpad_t *pad)
+{
+    engine->touchpad_ = pad;
+}
+
+uint32_t ge_touchpad_buttons(const ge_touchpad_t *pad, bool touching, int16_t x, int16_t y)
+{
+    uint32_t buttons = 0;
+    if (pad == NULL || !touching) {
+        return 0;
+    }
+    for (int i = 0; i < pad->count; ++i) {
+        const ge_touchpad_zone_t *z = &pad->zones[i];
+        if (x >= z->x && y >= z->y && (int)x < (int)z->x + z->w && (int)y < (int)z->y + z->h) {
+            buttons |= z->buttons;
+        }
+    }
+    return buttons;
 }
 
 void ge_engine_start(ge_engine_t *engine, const ge_scene_t *scene)
@@ -112,17 +138,20 @@ static void apply_pending(ge_engine_t *engine)
 
 void ge_engine_tick(ge_engine_t *engine, const ge_raw_input_t *raw)
 {
+    uint32_t held = raw->held | ge_touchpad_buttons(engine->touchpad_, raw->touching, raw->touch_x, raw->touch_y);
     ge_input_t in = {
-        .held = raw->held,
-        .pressed = raw->held & ~engine->prev_held_,
-        .released = ~raw->held & engine->prev_held_,
+        .held = held,
+        .pressed = held & ~engine->prev_held_,
+        .released = ~held & engine->prev_held_,
         .touching = raw->touching,
         .touch_began = raw->touching && !engine->prev_touching_,
         .touch_ended = !raw->touching && engine->prev_touching_,
         .touch_x = raw->touch_x,
         .touch_y = raw->touch_y,
+        .touch_raw_x = raw->touch_raw_x,
+        .touch_raw_y = raw->touch_raw_y,
     };
-    engine->prev_held_ = raw->held;
+    engine->prev_held_ = held;
     engine->prev_touching_ = raw->touching;
 
     const ge_scene_t *top = ge_engine_top(engine);

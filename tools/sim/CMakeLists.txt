@@ -36,10 +36,16 @@ add_executable(cyd_game_sim
     sim_main.cpp
     "${ENGINE}/ge_gfx/ge_gfx.c"
     "${ENGINE}/ge_core/ge_core.c"
+    "${ENGINE}/ge_font/ge_font.c"
+    "${ENGINE}/ge_touch_cal/ge_touch_map.c"
+    "${ENGINE}/ge_touch_cal/ge_touch_cal_scene.c"
+    "${ENGINE}/ge_touch_cal/touch_calibration_logic.c"
     "${REPO_ROOT}/games/m1_demo/m1_demo.c")
 target_include_directories(cyd_game_sim PRIVATE
     "${ENGINE}/ge_gfx/include"
     "${ENGINE}/ge_core/include"
+    "${ENGINE}/ge_font/include"
+    "${ENGINE}/ge_touch_cal/include"
     "${REPO_ROOT}/games/m1_demo/include")
 target_compile_options(cyd_game_sim PRIVATE
     $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra -Werror>

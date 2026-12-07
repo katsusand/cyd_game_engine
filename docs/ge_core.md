@@ -31,13 +31,44 @@ tick の頻度は `ge_engine_init()` で指定します。デモでは menuconfi
 - pop のとき: 上のシーンの `leave()` を呼び、次に下のシーンの `enter()` をもう一度呼ぶ
 - 1 tick に予約できるのは 1 回だけ。最後の 1 つは pop できない
 
+1 秒あたりの tick 数は `ge_engine_tick_hz()` で読めます。tick 数で数えるタイムアウトに使います（`ge_touch_cal` が使っています）。
+
 English supplement: enter() runs again when a scene is uncovered by a pop. A scene that must build its picture once should guard that itself (see m1_demo's play scene).
 
 ## Input
 
 `ge_input_t` には、今押されているボタン（`held`）、この tick で押されたボタン（`pressed`）、この tick で離されたボタン（`released`）、タッチの状態が入ります。ボタンの名前は `GE_BTN_*` です。
 
-M1 の時点で実機が読む入力は、BOOT ボタン（`GE_BTN_START` に割り当て）だけです。タッチと外付けボタンは M2 で追加します。
+実機（`ge_port_cyd`）は、BOOT ボタン（`GE_BTN_START` に割り当て）、I2C エキスパンダーの外付けボタン、タッチを読みます。全体の流れは [ge_input.md](ge_input.md) にあります。
+
+タッチは `touching`、`touch_began`（この tick で触れた）、`touch_ended`（この tick で離れた）、補正済みの画面座標 `touch_x`、`touch_y` で表します。これに加えて `touch_raw_x`、`touch_raw_y` に、XPT2046 の生の値（0..4095）がそのまま入ります。補正の画面（`ge_touch_cal`）だけがこれを使い、ゲームは `touch_x`、`touch_y` を使います。
+
+### Touch Pad
+
+`ge_engine_set_touchpad()` に長方形の表（`ge_touchpad_t`）を渡すと、画面上の領域を `GE_BTN_*` のボタンとして扱えます。ゲームは仮想パッドの絵（スプライトや BG）を自分で描き、同じ位置の長方形を表に書きます。
+
+```c
+static const ge_touchpad_zone_t zones[] = {
+    { 0, 160, 60, 60, GE_BTN_LEFT },
+    { 70, 160, 60, 60, GE_BTN_RIGHT },
+    { 260, 160, 60, 60, GE_BTN_A },
+};
+static const ge_touchpad_t pad = { zones, 3 };
+ge_engine_set_touchpad(engine, &pad);   /* NULL で解除 */
+```
+
+- 触れている点が入っている領域のボタンが、`held` に OR されます。領域が重なっているときは、点を含む領域すべてのボタンが立ちます（斜め入力は、方向キーの領域を重ねて作る）
+- OR は、立ち上がりと立ち下がり（`pressed`、`released`）を計算する前に行います。パッドのボタンにも、本物のボタンと同じように `pressed` と `released` が出ます
+- 領域は `x <= px < x + w`、`y <= py < y + h` の半開区間です
+- 表はコピーしません。使っている間は残しておいてください
+- パッドを設定していなければ、挙動は変わりません
+- `ge_touchpad_buttons()` は、状態を持たない関数です。表と点から、立つボタンを返します
+
+English supplement: pad buttons are merged into `held` before the edge computation, so scenes see them exactly like hardware buttons. The table is borrowed, not copied.
+
+#### Single Touch
+
+XPT2046 はシングルタッチです。2 本の指で触れると、2 点の中間あたりの座標が 1 点だけ返ります。そのため、離れた 2 つの領域（例: 左右キーと A）の同時押しはできません。領域が離れているほど、中間の点はどちらの領域にも入らず、何も押されないことになります。同時押しが要るゲームは、移動はタッチ、攻撃は自動のように、1 本の指で遊べる設計にするか、外付けボタンを使ってください。
 
 ## Stats
 

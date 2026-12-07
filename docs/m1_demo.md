@@ -12,10 +12,26 @@
 | プレイヤー | 8bpp スプライト。上下左右で動き、左に動くと左右反転する |
 | 左上の FPS、右上の案内 | TEXT レイヤー（3x5 の仮フォント） |
 | START で一時停止 | シーンの push/pop と、パレットの書き換え（画面が暗くなる） |
+| 画面のタッチパッド | `ge_engine_set_touchpad()`、重なる領域による斜め入力 |
 
 仮フォントは数字と一部の英字だけです。本番のフォントは、アセット変換ツールで作る予定です（design.md の Assets）。
 
-M1 の実機では、入力は BOOT ボタン（START）だけです。上下左右の移動はシミュレーターでだけ試せます（実機の入力は M2 で追加）。
+### Touch Pad
+
+実機でもシミュレーターでも、画面のタッチパッドで遊べます（M2）。
+
+| 領域 | 位置 | ボタン |
+| --- | --- | --- |
+| 方向パッド | 左下。32 px のマスを 3x3 に並べた x 8..104、y 128..224 | 上下左右。角のマスは 2 つの領域が重なっていて、斜め（`UP\|LEFT` など）になる。中央のマスは何も押さない |
+| START | 右上の「START: PAUSE」の文字の上（x 200..320、y 0..24） | START（一時停止と再開） |
+
+- 方向パッドの上下左右のマスには、矢印の目印（4bpp のスプライト 4 個、スロット 25..28）を出しています。START の領域の目印は、元からある文字です
+- 一時停止の画面でも、パッドは使えます。一時停止の間もパッドの目印が見えるように、目印のパレット（bank 4）は暗くしません
+- BOOT ボタンでも、これまでどおり START になります。外付けボタン（I2C エキスパンダー）も同じ入力に混ざります（[ge_input.md](ge_input.md)）
+- XPT2046 はシングルタッチなので、方向と START の同時押しはできません
+- 補正の画面から始まったときも、デモは全体を作り直して始まります（`m1_demo_setup()` と `m1_demo_scene()`）。パッドは、デモのシーンが始まったときに登録します（補正の画面では使いません。右上の目印が START の領域に入るため）
+
+English supplement: the pad is a 3x3 grid of 32 px cells; edge-row/column zones overlap in the corner cells to give diagonals, and a START zone covers the HUD text.
 
 ## Device Checklist
 
@@ -24,6 +40,7 @@ M1 の実機では、入力は BOOT ボタン（START）だけです。上下左
 - [ ] 足場の後ろを通るボールが、足場に隠れる
 - [x] 左上の FPS が 30.0 前後になる。シリアルログの `fps`、`render`、`dropped ticks` も記録する
 - [ ] BOOT を押すと画面が暗くなり「PAUSE」が出て止まる。もう一度押すと元に戻って動き出す
+- [ ] 画面左下の方向パッドでプレイヤーが動く。右上の START の領域でも一時停止と再開ができる（手順は [ge_input.md](ge_input.md#device-checklist)）
 - [x] シリアルログの 2 行目に `compose ... per strip avg ... max ... peak ...` が出る。40MHz/30Hz と 80MHz/60Hz の値を記録する（[ge_core.md](ge_core.md#stats)）
 - [ ] 表示がおかしいときは、menuconfig の `CYD LCD` で DMA を切って同じ確認をする
 

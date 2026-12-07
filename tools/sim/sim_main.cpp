@@ -1,15 +1,23 @@
 /*
  * cyd_game_sim - runs the engine and the M1 demo on a Mac.
  *
- *   cyd_game_sim [--scale N] [--hz N]
+ *   cyd_game_sim [--scale N] [--hz N] [--calibrate]
  *       window, real time. Arrows = d-pad, Z = A, X = B, Enter = START,
  *       Backspace = SELECT, mouse = touch. Ctrl+1..6 zooms (LovyanGFX).
+ *       --calibrate starts in the touch calibration scene (then the demo).
  *
- *   cyd_game_sim --export DIR [--frames 1,30,90] [--input TICK=BUTTONS]... [--scale N]
+ *   cyd_game_sim --export DIR [--frames 1,30,90] [--input TICK=BUTTONS]...
+ *                [--touch TICK=X,Y | TICK=up]... [--calibrate] [--scale N]
  *       no window, no clock: runs ticks one by one and writes
  *       DIR/frame_NNNNN.png after the listed ticks. --input holds BUTTONS
- *       (e.g. START, LEFT+A, or nothing) from TICK on. The same arguments
+ *       (e.g. START, LEFT+A, or nothing) from TICK on. --touch holds a touch
+ *       at screen X,Y from TICK on ("up" releases it). The same arguments
  *       always give the same files, so exports can be compared byte for byte.
+ *
+ * Touch: the mouse (or --touch) gives a screen point. It is turned into a raw
+ * XPT2046 value by inverting the DEFAULT mapping, then mapped back through
+ * the CURRENT mapping (default, or what the calibration scene saved; kept in
+ * memory only), so a calibration really changes where touches land.
  *
  * See docs/sim.md.
  */
@@ -29,7 +37,11 @@
 #include <vector>
 #include <sys/stat.h>
 
+#include <cmath>
+
 #include "ge_core.h"
+#include "ge_touch_cal_scene.h"
+#include "ge_touch_map.h"
 #include "m1_demo.h"
 
 namespace {
@@ -55,18 +67,124 @@ constexpr KeyBinding KEYS[] = {
     { GPIO_START, GE_BTN_START }, { GPIO_SELECT, GE_BTN_SELECT },
 };
 
+struct TouchState {
+    bool down = false;
+    int x = 0;
+    int y = 0;
+};
+
 struct Options {
     int scale = 2;
     int hz = 30;
+    bool calibrate = false;
     std::string export_dir;
     std::set<uint32_t> frames = { 1, 30, 90 };
-    std::map<uint32_t, uint32_t> inputs; /* tick -> buttons held from then on */
+    std::map<uint32_t, uint32_t> inputs;    /* tick -> buttons held from then on */
+    std::map<uint32_t, TouchState> touches; /* tick -> touch state from then on */
 };
 
 Options g_options;
 ge_engine_t g_engine;
 ge_pixel_t g_strip_a[GE_STRIP_PIXELS];
 ge_pixel_t g_strip_b[GE_STRIP_PIXELS];
+
+/* ---- touch ------------------------------------------------------------- */
+
+/* The real CYD's geometry. g_map starts as its default range and is replaced by a saved calibration. */
+ge_touch_geom_t g_geom;
+ge_touch_map_t g_map;
+
+/* screen = M * raw + c, fitted to the default mapping; used to go back from screen to raw. */
+struct Affine {
+    double a, b, c, d, e, f;
+};
+Affine g_default_affine;
+ge_touch_cal_scene_t g_cal;
+
+void touch_setup()
+{
+    g_geom = ge_touch_geom_cyd();
+    ge_touch_map_init_default(&g_map, &g_geom);
+    int32_t x0, y0, x1, y1, x2, y2;
+    ge_touch_map_raw(&g_map, 0, 0, &x0, &y0);
+    ge_touch_map_raw(&g_map, 4000, 0, &x1, &y1);
+    ge_touch_map_raw(&g_map, 0, 4000, &x2, &y2);
+    g_default_affine = { (x1 - x0) / 4000.0, (x2 - x0) / 4000.0, static_cast<double>(x0),
+                         (y1 - y0) / 4000.0, (y2 - y0) / 4000.0, static_cast<double>(y0) };
+}
+
+/* Raw value that the DEFAULT mapping turns into screen (sx, sy). */
+void screen_to_raw(int sx, int sy, int16_t *raw_x, int16_t *raw_y)
+{
+    const Affine &m = g_default_affine;
+    double det = m.a * m.e - m.b * m.d;
+    double dx = sx - m.c;
+    double dy = sy - m.f;
+    double rx = (m.e * dx - m.b * dy) / det;
+    double ry = (-m.d * dx + m.a * dy) / det;
+    int bx = static_cast<int>(std::lround(rx));
+    int by = static_cast<int>(std::lround(ry));
+    /* The runtime map truncates; take the nearby raw value that lands exactly on the pixel. */
+    ge_touch_map_t def;
+    ge_touch_map_init_default(&def, &g_geom);
+    int best_x = bx, best_y = by, best_err = 1 << 30;
+    for (int oy = -2; oy <= 2; ++oy) {
+        for (int ox = -2; ox <= 2; ++ox) {
+            int32_t x, y;
+            ge_touch_map_raw(&def, bx + ox, by + oy, &x, &y);
+            int err = std::abs(x - sx) * 8 + std::abs(y - sy) * 8 + std::abs(ox) + std::abs(oy);
+            if (err < best_err) {
+                best_err = err;
+                best_x = bx + ox;
+                best_y = by + oy;
+            }
+        }
+    }
+    *raw_x = static_cast<int16_t>(std::min(4095, std::max(0, best_x)));
+    *raw_y = static_cast<int16_t>(std::min(4095, std::max(0, best_y)));
+}
+
+/* Fills the touch part of *out for a touch at screen (sx, sy). */
+void set_touch(ge_raw_input_t *out, bool down, int sx, int sy)
+{
+    out->touching = down;
+    out->touch_x = out->touch_y = out->touch_raw_x = out->touch_raw_y = 0;
+    if (!down) {
+        return;
+    }
+    screen_to_raw(sx, sy, &out->touch_raw_x, &out->touch_raw_y);
+    int32_t x, y;
+    ge_touch_map_raw(&g_map, out->touch_raw_x, out->touch_raw_y, &x, &y);
+    out->touch_x = static_cast<int16_t>(std::min<int32_t>(GE_SCREEN_W - 1, std::max<int32_t>(0, x)));
+    out->touch_y = static_cast<int16_t>(std::min<int32_t>(GE_SCREEN_H - 1, std::max<int32_t>(0, y)));
+}
+
+/* The calibration scene's save callback: in memory only. */
+void sim_save_calibration(void *, const uint16_t params[TOUCH_CAL_PARAM_COUNT])
+{
+    ge_touch_map_t map;
+    if (ge_touch_map_init(&map, &g_geom, params)) {
+        g_map = map;
+        std::printf("cyd_game_sim: touch calibration saved (in memory)\n");
+    }
+}
+
+/* Starts the demo, or the calibration scene (then the demo) with --calibrate. */
+void start_game(ge_engine_t *engine, bool calibrate)
+{
+    m1_demo_setup(engine);
+    if (calibrate) {
+        ge_touch_cal_config_t config = {};
+        config.geom = g_geom;
+        config.check_orientation = true;
+        config.save = sim_save_calibration;
+        config.next = m1_demo_scene();
+        ge_touch_cal_scene_init(&g_cal, &config);
+        ge_engine_start(engine, &g_cal.scene);
+    } else {
+        ge_engine_start(engine, m1_demo_scene());
+    }
+}
 
 /* ---- window mode ------------------------------------------------------- */
 
@@ -98,9 +216,8 @@ void win_read_input(void *ctx, ge_raw_input_t *out)
         }
     }
     lgfx::touch_point_t tp;
-    out->touching = w->lcd->getTouch(&tp) > 0;
-    out->touch_x = static_cast<int16_t>(tp.x);
-    out->touch_y = static_cast<int16_t>(tp.y);
+    bool down = w->lcd->getTouch(&tp) > 0;
+    set_touch(out, down, tp.x, tp.y);
 }
 
 void win_frame_begin(void *ctx)
@@ -134,7 +251,7 @@ int window_main(bool *running)
         &win, win_now_us, win_idle_us, win_read_input, win_frame_begin, win_push_strip, win_frame_end,
     };
     ge_engine_init(&g_engine, &platform, g_strip_a, g_strip_b, static_cast<uint32_t>(g_options.hz));
-    m1_demo_start(&g_engine);
+    start_game(&g_engine, g_options.calibrate);
 
     std::printf("cyd_game_sim: arrows, Z=A, X=B, Enter=START, Backspace=SELECT, mouse=touch\n");
     uint16_t titled_fps = UINT16_MAX;
@@ -195,15 +312,21 @@ int run_export(const Options &options)
         nullptr, nullptr, nullptr, nullptr, fb_frame, fb_push_strip, fb_frame,
     };
     ge_engine_init(&g_engine, &platform, g_strip_a, g_strip_b, static_cast<uint32_t>(options.hz));
-    m1_demo_start(&g_engine);
+    start_game(&g_engine, options.calibrate);
 
     uint32_t last = *options.frames.rbegin();
     ge_raw_input_t raw = {};
+    TouchState touch;
     for (uint32_t tick = 1; tick <= last; ++tick) {
         auto in = options.inputs.find(tick);
         if (in != options.inputs.end()) {
             raw.held = in->second;
         }
+        auto tc = options.touches.find(tick);
+        if (tc != options.touches.end()) {
+            touch = tc->second;
+        }
+        set_touch(&raw, touch.down, touch.x, touch.y);
         ge_engine_tick(&g_engine, &raw);
         ge_engine_render(&g_engine);
         if (options.frames.count(tick) != 0) {
@@ -266,6 +389,33 @@ int parse(int argc, char **argv, Options *options)
                     options->frames.insert(static_cast<uint32_t>(v));
                 }
             }
+        } else if (arg == "--calibrate") {
+            options->calibrate = true;
+        } else if (arg == "--touch" && has_value) {
+            std::string spec = argv[++i];
+            size_t eq = spec.find('=');
+            int tick = std::atoi(spec.substr(0, eq).c_str());
+            TouchState state;
+            bool ok = eq != std::string::npos && tick > 0;
+            if (ok) {
+                std::string value = spec.substr(eq + 1);
+                size_t comma = value.find(',');
+                if (value == "up") {
+                    state.down = false;
+                } else if (comma != std::string::npos) {
+                    state.down = true;
+                    state.x = std::atoi(value.substr(0, comma).c_str());
+                    state.y = std::atoi(value.substr(comma + 1).c_str());
+                    ok = state.x >= 0 && state.x < GE_SCREEN_W && state.y >= 0 && state.y < GE_SCREEN_H;
+                } else {
+                    ok = false;
+                }
+            }
+            if (!ok) {
+                std::fprintf(stderr, "cyd_game_sim: bad --touch %s (want TICK=X,Y or TICK=up)\n", spec.c_str());
+                return 1;
+            }
+            options->touches[static_cast<uint32_t>(tick)] = state;
         } else if (arg == "--input" && has_value) {
             std::string spec = argv[++i];
             size_t eq = spec.find('=');
@@ -278,9 +428,9 @@ int parse(int argc, char **argv, Options *options)
             options->inputs[static_cast<uint32_t>(tick)] = buttons;
         } else {
             std::fprintf(stderr,
-                         "usage: cyd_game_sim [--scale N] [--hz N]\n"
-                         "       cyd_game_sim --export DIR [--frames 1,30,90] [--input TICK=BUTTONS]... "
-                         "[--scale N]\n");
+                         "usage: cyd_game_sim [--scale N] [--hz N] [--calibrate]\n"
+                         "       cyd_game_sim --export DIR [--frames 1,30,90] [--input TICK=BUTTONS]...\n"
+                         "                    [--touch TICK=X,Y | TICK=up]... [--calibrate] [--scale N]\n");
             return 1;
         }
     }
@@ -296,6 +446,7 @@ int parse(int argc, char **argv, Options *options)
 
 int main(int argc, char **argv)
 {
+    touch_setup();
     if (parse(argc, argv, &g_options) != 0) {
         return 2;
     }

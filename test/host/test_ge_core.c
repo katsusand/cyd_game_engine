@@ -197,8 +197,72 @@ static void test_scene_stack_order(void)
     CHECK(!ge_engine_pop(&engine)); /* never pops the last scene */
 }
 
+static void test_raw_touch_passthrough_and_tick_hz(void)
+{
+    setup();
+    CHECK_EQ_INT(ge_engine_tick_hz(&engine), 50);
+    ge_raw_input_t raw = { .touching = true, .touch_x = 5, .touch_y = 6, .touch_raw_x = 1234, .touch_raw_y = 4000 };
+    ge_engine_tick(&engine, &raw);
+    CHECK_EQ_INT(ctx_a.last.touch_raw_x, 1234);
+    CHECK_EQ_INT(ctx_a.last.touch_raw_y, 4000);
+}
+
+static void test_touchpad_buttons_pure(void)
+{
+    static const ge_touchpad_zone_t zones[] = {
+        { 0, 100, 60, 60, GE_BTN_LEFT },
+        { 0, 100, 60, 30, GE_BTN_UP },   /* overlaps LEFT's upper half: a diagonal */
+        { 260, 100, 60, 60, GE_BTN_A },
+    };
+    const ge_touchpad_t pad = { zones, 3 };
+    CHECK_EQ_INT(ge_touchpad_buttons(&pad, true, 10, 150), GE_BTN_LEFT);
+    CHECK_EQ_INT(ge_touchpad_buttons(&pad, true, 10, 110), GE_BTN_LEFT | GE_BTN_UP);
+    CHECK_EQ_INT(ge_touchpad_buttons(&pad, true, 270, 100), GE_BTN_A);
+    CHECK_EQ_INT(ge_touchpad_buttons(&pad, true, 60, 150), 0);   /* x == x + w is outside */
+    CHECK_EQ_INT(ge_touchpad_buttons(&pad, true, 10, 160), 0);   /* y == y + h is outside */
+    CHECK_EQ_INT(ge_touchpad_buttons(&pad, true, -1, 120), 0);
+    CHECK_EQ_INT(ge_touchpad_buttons(&pad, false, 10, 150), 0);  /* not touching */
+    CHECK_EQ_INT(ge_touchpad_buttons(NULL, true, 10, 150), 0);
+}
+
+static void test_touchpad_edges(void)
+{
+    static const ge_touchpad_zone_t zones[] = { { 260, 100, 60, 60, GE_BTN_A } };
+    const ge_touchpad_t pad = { zones, 1 };
+    setup();
+    ge_engine_set_touchpad(&engine, &pad);
+
+    ge_raw_input_t raw = { .touching = true, .touch_x = 280, .touch_y = 120 };
+    ge_engine_tick(&engine, &raw);
+    CHECK_EQ_INT(ctx_a.last.held, GE_BTN_A);
+    CHECK_EQ_INT(ctx_a.last.pressed, GE_BTN_A);
+    ge_engine_tick(&engine, &raw);
+    CHECK_EQ_INT(ctx_a.last.held, GE_BTN_A);
+    CHECK_EQ_INT(ctx_a.last.pressed, 0);
+
+    raw.held = GE_BTN_START; /* a real button is OR-ed with the pad */
+    ge_engine_tick(&engine, &raw);
+    CHECK_EQ_INT(ctx_a.last.held, GE_BTN_A | GE_BTN_START);
+    CHECK_EQ_INT(ctx_a.last.pressed, GE_BTN_START);
+
+    raw.held = 0;
+    raw.touch_x = 100; /* slid off the zone */
+    ge_engine_tick(&engine, &raw);
+    CHECK_EQ_INT(ctx_a.last.held, 0);
+    CHECK_EQ_INT(ctx_a.last.released, GE_BTN_A | GE_BTN_START);
+    CHECK(ctx_a.last.touching);
+
+    ge_engine_set_touchpad(&engine, NULL); /* no pad: raw state only */
+    raw.touch_x = 280;
+    ge_engine_tick(&engine, &raw);
+    CHECK_EQ_INT(ctx_a.last.held, 0);
+}
+
 int main(void)
 {
+    RUN(test_raw_touch_passthrough_and_tick_hz);
+    RUN(test_touchpad_buttons_pure);
+    RUN(test_touchpad_edges);
     RUN(test_first_step_ticks_and_draws_everything);
     RUN(test_idles_until_next_tick);
     RUN(test_late_frame_catches_up_two_ticks_then_drops);

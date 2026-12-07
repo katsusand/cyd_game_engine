@@ -12,7 +12,7 @@
 #define TEXT_W (GE_SCREEN_W / 8)
 #define TEXT_H (GE_SCREEN_H / 8)
 
-enum { BANK_FAR = 0, BANK_NEAR = 1, BANK_BALL = 2, BANK_TEXT = 3 };
+enum { BANK_FAR = 0, BANK_NEAR = 1, BANK_BALL = 2, BANK_TEXT = 3, BANK_PAD = 4 };
 enum { PLAYER_PAL_BASE = 128 };      /* 8bpp player uses entries 128..143 */
 
 static uint8_t s_far_tiles[2][TS * TS / 2];
@@ -20,12 +20,19 @@ static uint8_t s_near_tiles[2][TS * TS / 2];
 static uint8_t s_font_tiles[24][8 * 8 / 2];
 static uint8_t s_ball_px[16 * 16 / 2];
 static uint8_t s_player_px[16 * 16];
+static uint8_t s_arrow_px[4][16 * 16 / 2];   /* touch pad markers: UP, DOWN, LEFT, RIGHT */
 
 static const ge_tileset_t s_far_set = { .bpp = 4, .tile_size = TS, .count = 2, .data = &s_far_tiles[0][0] };
 static const ge_tileset_t s_near_set = { .bpp = 4, .tile_size = TS, .count = 2, .data = &s_near_tiles[0][0] };
 static const ge_tileset_t s_font_set = { .bpp = 4, .tile_size = 8, .count = 24, .data = &s_font_tiles[0][0] };
 static const ge_image_t s_ball = { .w = 16, .h = 16, .bpp = 4, .data = s_ball_px };
 static const ge_image_t s_player = { .w = 16, .h = 16, .bpp = 8, .data = s_player_px };
+static const ge_image_t s_arrows[4] = {
+    { .w = 16, .h = 16, .bpp = 4, .data = s_arrow_px[0] },
+    { .w = 16, .h = 16, .bpp = 4, .data = s_arrow_px[1] },
+    { .w = 16, .h = 16, .bpp = 4, .data = s_arrow_px[2] },
+    { .w = 16, .h = 16, .bpp = 4, .data = s_arrow_px[3] },
+};
 
 static uint16_t s_far_map[MAP_W * MAP_H];
 static uint16_t s_near_map[MAP_W * MAP_H];
@@ -67,13 +74,57 @@ static void build_palette(ge_gfx_t *gfx)
     }
     p[BANK_TEXT * 16 + 1] = ge_rgb(255, 255, 255);
     p[BANK_TEXT * 16 + 2] = ge_rgb(0, 0, 0);
+    p[BANK_PAD * 16 + 1] = ge_rgb(235, 235, 235);
+    p[BANK_PAD * 16 + 2] = ge_rgb(40, 40, 60);
     for (int i = 0; i < 16; ++i) {
         p[PLAYER_PAL_BASE + i] = ge_rgb(255, (uint8_t)(200 - i * 10), (uint8_t)(40 + i * 12));
     }
 }
 
+/* An up arrow in a 16x16 box: triangle head over a stem. */
+static bool arrow_up(int x, int y)
+{
+    if (x < 0 || x > 15 || y < 0 || y > 15) {
+        return false;
+    }
+    int d = x > 7 ? x - 8 : 7 - x;   /* distance from the centre line, 0..7 */
+    if (y >= 2 && y <= 8) {
+        return d <= y - 2;
+    }
+    return y >= 9 && y <= 13 && d <= 2;
+}
+
+/* dir: 0 up, 1 down, 2 left, 3 right. Body colour 1, outline colour 2. */
+static bool arrow_pixel(int dir, int x, int y)
+{
+    switch (dir) {
+    case 0: return arrow_up(x, y);
+    case 1: return arrow_up(x, 15 - y);
+    case 2: return arrow_up(y, x);
+    default: return arrow_up(y, 15 - x);
+    }
+}
+
+static void build_arrows(void)
+{
+    for (int dir = 0; dir < 4; ++dir) {
+        for (int y = 0; y < 16; ++y) {
+            for (int x = 0; x < 16; ++x) {
+                uint8_t c = 0;
+                if (arrow_pixel(dir, x, y)) {
+                    bool edge = !arrow_pixel(dir, x - 1, y) || !arrow_pixel(dir, x + 1, y) ||
+                                !arrow_pixel(dir, x, y - 1) || !arrow_pixel(dir, x, y + 1);
+                    c = edge ? 2 : 1;
+                }
+                put4(s_arrow_px[dir], 16, x, y, c);
+            }
+        }
+    }
+}
+
 static void build_tiles(void)
 {
+    build_arrows();
     /* far 0: mountain body (with a little snow texture); far 1: "/" slope */
     for (int y = 0; y < TS; ++y) {
         for (int x = 0; x < TS; ++x) {
@@ -190,6 +241,26 @@ static void write_text(ge_engine_t *engine, int tx, int ty, const char *text)
 
 #define BALL_COUNT 24
 #define PLAYER_SLOT BALL_COUNT
+#define PAD_SLOT (PLAYER_SLOT + 1)   /* 4 arrow markers: UP, DOWN, LEFT, RIGHT */
+
+/*
+ * Touch pad: a 3x3 grid of 32 px cells at x 8..104, y 128..224. The four
+ * edge-cell zones are whole rows/columns, so the corner cells lie in two
+ * zones and give the diagonals (UP|LEFT and so on). The centre cell does
+ * nothing. START covers the "START: PAUSE" text at the top right.
+ */
+static const ge_touchpad_zone_t s_pad_zones[] = {
+    { 8, 128, 96, 32, GE_BTN_UP },
+    { 8, 192, 96, 32, GE_BTN_DOWN },
+    { 8, 128, 32, 96, GE_BTN_LEFT },
+    { 72, 128, 32, 96, GE_BTN_RIGHT },
+    { 200, 0, 120, 24, GE_BTN_START },
+};
+static const ge_touchpad_t s_pad = { s_pad_zones, (int)(sizeof(s_pad_zones) / sizeof(s_pad_zones[0])) };
+
+/* Marker position (top-left of the 16x16 sprite) in the middle of each edge cell. */
+static const int16_t PAD_MARKER_X[4] = { 48, 48, 16, 80 };
+static const int16_t PAD_MARKER_Y[4] = { 136, 200, 168, 168 };
 
 typedef struct {
     bool built;
@@ -209,6 +280,11 @@ static void play_enter(void *ctx, ge_engine_t *engine)
     play->built = true;
     ge_gfx_t *gfx = &engine->gfx;
 
+    /* Also the entry point after another scene (the calibration): start from a clean picture. */
+    ge_gfx_init(gfx);
+    /* Registered here, not in setup: the calibration scene before us must not see the START zone
+       (its top-right target lies inside it). */
+    ge_engine_set_touchpad(engine, &s_pad);
     build_palette(gfx);
     build_tiles();
     build_maps();
@@ -236,6 +312,12 @@ static void play_enter(void *ctx, ge_engine_t *engine)
     gfx->sprites[PLAYER_SLOT] = (ge_sprite_t){
         .x = 40, .y = 180, .image = &s_player, .flags = GE_SPRITE_VISIBLE,
     };
+    for (int i = 0; i < 4; ++i) {
+        gfx->sprites[PAD_SLOT + i] = (ge_sprite_t){
+            .x = PAD_MARKER_X[i], .y = PAD_MARKER_Y[i], .image = &s_arrows[i], .bank = BANK_PAD,
+            .flags = GE_SPRITE_VISIBLE,
+        };
+    }
     write_text(engine, 1, 1, "FPS 0.0");
     write_text(engine, 26, 1, "START: PAUSE");
 }
@@ -318,7 +400,8 @@ static void pause_enter(void *ctx, ge_engine_t *engine)
     pause_t *pause = ctx;
     memcpy(pause->saved, engine->gfx.palette, sizeof(pause->saved));
     for (int i = 0; i < GE_PALETTE_SIZE; ++i) {
-        if (i / 16 != BANK_TEXT) {
+        /* The pad stays touchable while paused, so its markers keep their colour. */
+        if (i / 16 != BANK_TEXT && i / 16 != BANK_PAD) {
             engine->gfx.palette[i] = darken(engine->gfx.palette[i]);
         }
     }
@@ -349,8 +432,19 @@ static const ge_scene_t *pause_scene(void)
     return &s_pause_scene;
 }
 
+void m1_demo_setup(ge_engine_t *engine)
+{
+    (void)engine;
+    memset(&s_play, 0, sizeof(s_play));
+}
+
+const ge_scene_t *m1_demo_scene(void)
+{
+    return &s_play_scene;
+}
+
 void m1_demo_start(ge_engine_t *engine)
 {
-    memset(&s_play, 0, sizeof(s_play));
+    m1_demo_setup(engine);
     ge_engine_start(engine, &s_play_scene);
 }
