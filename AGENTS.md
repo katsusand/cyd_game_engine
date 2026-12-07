@@ -3,7 +3,7 @@
 This file is for AI assistants; it is kept terse on purpose. Human docs: README.md, docs/.
 
 ## Status
-- M1 (engine core + simulator) done; first device runs 2026-12-07 on one ST7789 unit: 40 MHz + DMA = 30 fps, 80 MHz + DMA = 59.3 fps at 60 Hz (short run only). See docs/m0_benchmark.md Results. Design: docs/design.md, milestones M0..M4.
+- M1 (engine core + simulator) done; first device runs 2026-12-07 on one ST7789 unit: 40 MHz + DMA = 30 fps, 80 MHz + DMA = 59.2 fps at 60 Hz, 78 min soak OK. See docs/m0_benchmark.md Results. Design: docs/design.md, milestones M0..M4.
 
 ## Scope
 - Sprite + tilemap 2D only. No polygons, 3D, affine. No Wi-Fi/settings/launcher stack.
