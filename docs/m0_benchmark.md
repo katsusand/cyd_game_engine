@@ -55,13 +55,22 @@ English supplement: baseline chosen before measuring. 40 MHz is device-proven; D
 
 | パネル | SPI | DMA | push | compose | serial | pingpong | heap | 備考 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| | 40MHz | on | | | | | | |
+| ST7789 | 40MHz | on | 30.80 ms | 3.17 ms | 33.99 ms | 31.01 ms（32.3fps） | 337KB（DMA 可能な最大ブロック 152KB） | 2026-12-07、チップ v3.1、flash は BOYA（generic ドライバ） |
 | | 40MHz | off | | | | | | |
 | | 80MHz | on | | | | | | 表示が崩れないかも確認する |
 
+### Reading (2026-12-07)
+
+- 40MHz、DMA on の 1 台だけを測った結果です。DMA off と 80MHz はまだ測っていません。
+- pingpong（31.01ms）は push（30.80ms）とほぼ同じで、serial（33.99ms）は push + compose とほぼ同じです。DMA で送っている間に合成できていて、合成の時間はほぼ隠れています。
+- 合成は 1 フレームで 3.17ms（帯 1 本あたり約 0.21ms）で、帯 1 本を送る時間（約 2.05ms）の 1 割ほどです。fps の上限を決めているのは SPI の転送で、CPU には合成の余裕がまだ大きくあります。
+- M1 デモも同じ設定で 30.0fps、`render` 31.37ms、`dropped ticks` 0 でした（[m1_demo.md](m1_demo.md#results)）。
+
+English supplement: on this unit DMA overlap works (pingpong ≈ push). Full-frame redraw is bus-bound at ~31 ms; compose uses ~10% of the per-strip bus time.
+
 ## Device Checklist
 
-- [ ] 40MHz、DMA on で起動し、計測結果の画面が出る（文字が読める、色がおかしくない）
+- [x] 40MHz、DMA on で起動し、計測結果の画面が出る（文字が読める、色がおかしくない）
 - [ ] 計測中のチェック模様とスプライトの画面が崩れていない（帯の継ぎ目にずれやちらつきがない）
 - [ ] BOOT でスクロールのデモになり、ログに fps が出る。もう一度 BOOT で計測に戻る
 - [ ] 40MHz、DMA off でも同じように動く
