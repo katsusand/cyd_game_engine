@@ -3,7 +3,7 @@
 This file is for AI assistants; it is kept terse on purpose. Human docs: README.md, docs/.
 
 ## Status
-- Pre-implementation. Design: docs/design.md. Follow its milestones (M0..M4).
+- M0 in progress. Design: docs/design.md. Follow its milestones (M0..M4).
 
 ## Scope
 - Sprite + tilemap 2D only. No polygons, 3D, affine. No Wi-Fi/settings/launcher stack.
@@ -16,7 +16,9 @@ This file is for AI assistants; it is kept terse on purpose. Human docs: README.
 
 ## ESP-IDF
 - Pinned to ESP-IDF v5.5.6 (EIM-managed), same as esp32_project.
-- `idf.py` is not on PATH. Use `source ~/.espressif/tools/activate_idf_v5.5.6.sh || true` (may exit non-zero; never chain with `&&` under `set -e`), then `python "$IDF_PATH/tools/idf.py" ...`. Wrapper scripts will be added in M0.
+- `idf.py` is not on PATH. Prefer the wrappers (copied from esp32_project): `./scripts/idf-build.sh`, `./scripts/idf-menuconfig.sh`, `./scripts/idf-flash-monitor.sh PORT`, `./scripts/idf-env.sh <idf.py args>`.
+- Direct use: `source ~/.espressif/tools/activate_idf_v5.5.6.sh || true` (may exit non-zero; never chain with `&&` under `set -e`), then `python "$IDF_PATH/tools/idf.py" ...`.
+- `main/` is currently the M0 strip benchmark (docs/m0_benchmark.md).
 
 ## Verify (planned)
 - Host tests: `test/host/`.

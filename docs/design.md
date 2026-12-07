@@ -283,7 +283,7 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 
 | 段階 | 内容 | 終わりの条件 |
 | --- | --- | --- |
-| M0 | リポジトリの骨組み、`cyd_lcd`、帯の DMA 転送 | 実機で全画面を何 fps で送れるか測る（40MHz、80MHz、DMA の有無）。空きヒープを測る |
+| M0 | リポジトリの骨組み、`cyd_lcd`、帯の DMA 転送 | 実機で全画面を何 fps で送れるか測る（40MHz、80MHz、DMA の有無）。空きヒープを測る。手順と結果は [m0_benchmark.md](m0_benchmark.md) |
 | M1 | `ge_gfx`（BG、スプライト、テキスト）、`ge_core`、シミュレーター | シミュレーターと実機で同じデモが動く。host テストで合成結果を確かめる |
 | M2 | `ge_input`（タッチパッド、BOOT、I2C エキスパンダー） | 実機で外付けボタンを読める |
 | M3 | `ge_audio` | 効果音を鳴らせる。BGM の方式を決める |

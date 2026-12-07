@@ -1,0 +1,15 @@
+# ESP-IDF Partition Table
+#
+# 4MB flash, single factory app, no OTA (updates over USB).
+#
+# `assets` is reserved for game data that will later be read with
+# esp_partition_mmap instead of being linked into the app (docs/design.md,
+# Assets). Until then it is unused, and the app/assets split can still move.
+#
+# English supplement: app partitions must start on a 0x10000 boundary.
+#
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0xf000,   0x1000,
+factory,  app,  factory, 0x10000,  0x200000,
+assets,   data, 0x40,    0x210000, 0x1f0000,
