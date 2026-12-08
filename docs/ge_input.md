@@ -171,14 +171,14 @@ English supplement: SDA/SCL need external ~4.7k pull-ups (usually on the module)
 | 3 | RIGHT |
 | 4 | A |
 | 5 | B |
-| 6 | X |
-| 7 | Y |
-| 8 | L |
-| 9 | R |
+| 6 | C |
+| 7 | D |
+| 8 | E |
+| 9 | F |
 | 10 | START |
 | 11 | SELECT |
 
-- 8 ビットの PCF8574 は bit 0..7 だけ（UP から Y まで）。L、R、START、SELECT は使えない（START は BOOT とタッチパッドで足りる）
+- 8 ビットの PCF8574 は bit 0..7 だけ（UP から D まで）。E、F、START、SELECT は使えない（START は BOOT とタッチパッドで足りる）
 - 16 ビットの TCA9555 と MCP23017 は、bit 0..11 を使う。bit 12..15 は無視する
 - 1 ポート目（PCF8574 は唯一のポート、TCA9555 は port 0、MCP23017 は GPIOA）が bit 0..7、2 ポート目が bit 8..15
 

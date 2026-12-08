@@ -18,7 +18,7 @@ This file is for AI assistants; it is kept terse on purpose. Human docs: README.
 - `components/bench/m0_strip_bench`: keep it; the user will run it later. Selected via menuconfig "Game app".
 - `main/`: picks the app (Kconfig `APP_M1_DEMO` / `APP_M0_STRIP_BENCH`).
 - `third_party/lovyangfx_upstream` is a git submodule; don't edit, bump it.
-- `controller/stm32c011/` (planned): STM32 firmware for the UART pad, created by the user with STM32CubeMX (CMake toolchain, LL). Don't create or regenerate it; edit generated files only inside USER CODE blocks; shares `components/platform/pad_proto` with the CYD side.
+- `controller/stm32c011/`: STM32 firmware for the UART pad. CubeMX project created by the user (CMake toolchain, LL, HSI48/4 = 12 MHz); `.ioc` is the pin source of truth. Don't regenerate it; edit generated files only inside USER CODE blocks (top `CMakeLists.txt`: "# Add user ..." slots); shares `components/platform/pad_proto` with the CYD side. App code not written yet.
 
 ## ESP-IDF
 - Pinned to ESP-IDF v5.5.6 (EIM-managed), same as esp32_project.

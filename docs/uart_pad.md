@@ -2,7 +2,7 @@
 
 ## Overview
 
-外付けコントローラー（UART パッド）の設計です。M2b で作ります。**この文書の内容はまだ実装していません**（CYD 側のドライバ、STM32 のファーム、host テストのどれも、これから作ります）。
+外付けコントローラー（UART パッド）の設計です。M2b で作ります。**この文書の内容はまだ実装していません**（CYD 側のドライバ、STM32 のファームのアプリ部分、host テストは、これから作ります。STM32 の CubeMX のプロジェクトだけは `controller/stm32c011/` にあります）。
 
 外付けのボタンを 2 m 程度のケーブルでつなぎたいので、コントローラー側に STM32C011F4P6（TSSOP20）を置き、ボタンの状態を UART で CYD に送ります。I2C エキスパンダーを 2 m の I2C で引き回すと不安定になりやすいためです（理由は [design.md](design.md#external-buttons-i2c-vs-uart)）。
 
@@ -11,9 +11,10 @@
  +--------------------+                                             +-----------------------+
  | 3.3V          (CN1)|-------------------- 3.3V ------------------>| VDD                   |
  | GND           (CN1)|-------------------- GND --------------------| VSS                   |
- | GPIO27 UART1 TX    |--[100R]------------------------------------>| PA1 USART1 RX         |
- | GPIO22 UART1 RX    |<------------------------------------[100R]--| PA0 USART1 TX         |
- +--------------------+                                             | PA2..PC14: 12 buttons |
+ | GPIO27 UART1 TX    |--[100R]------------------------------------>| PB7  USART1 RX        |
+ | GPIO22 UART1 RX    |<------------------------------------[100R]--| PC14 USART1 TX        |
+ +--------------------+                                             | PA0..PB6: 12 buttons  |
+                                                                    | PC15: status LED      |
                                                                     +-----------------------+
 ```
 
@@ -34,7 +35,7 @@ English supplement: "JVS-like" means JVS packet framing, escaping, checksum and 
 - ケーブルは 4 線: 3.3V、GND、CYD TX → パッド RX、パッド TX → CYD RX。長さの目安は 2 m まで
 - 各 TX の出口に直列に 100Ω を入れる（反射と、つなぎ間違えたときの電流を抑える）
 - 信号線は GND と対にする（より線、またはフラットケーブルで信号と GND を交互に並べる）
-- パッドは CYD の CN1 の 3.3V から給電する。STM32C011 とプルアップだけなので、電流は数 mA
+- パッドは CYD の CN1 の 3.3V から給電する。STM32C011、プルアップ、状態 LED だけなので、電流は数 mA
 
 ## Wiring
 
@@ -51,37 +52,52 @@ English supplement: "JVS-like" means JVS packet framing, escaping, checksum and 
 
 ### STM32C011F4P6
 
-TSSOP20 で、I/O のパッドは 18 本です。SWD（PA13、PA14）と NRST（PF2）を残しても、ボタン 12 本と UART の 2 本が取れ、1 本余ります。
+TSSOP20 で、I/O のパッドは 18 本です。SWD（PA13、PA14）と NRST（PF2）を残し、ボタン 12 本、UART の 2 本、状態 LED の 1 本に使います（余りはない）。
 
-| ピン | 用途 | 設定 |
-| --- | --- | --- |
-| PA0 | USART1 TX（→ CYD RX） | AF4、直列 100Ω |
-| PA1 | USART1 RX（← CYD TX） | AF4、プルアップ |
-| PA2 | UP | 入力、内部プルアップ |
-| PA3 | DOWN | 同上 |
-| PA4 | LEFT | 同上 |
-| PA5 | RIGHT | 同上 |
-| PA6 | A | 同上 |
-| PA7 | B | 同上 |
-| PA8 | X | 同上 |
-| PA11 | Y | 同上 |
-| PA12 | L | 同上 |
-| PB6 | R | 同上 |
-| PB7 | START | 同上 |
-| PC14 | SELECT | 同上 |
-| PC15 | 予備 | 未割り当て。将来 SERVICE などに使える |
-| PA13 | SWDIO | 残す |
-| PA14 | SWCLK（BOOT0 と兼用） | 残す |
-| PF2 | NRST | 残す |
+割り当ては `controller/stm32c011/stm32c011.ioc` のとおりです（ユーザーが STM32CubeMX で決めた。この表と食い違うときは `.ioc` が正）。
 
-- ボタンは押すと GND につながる（active low）。外付けのプルアップは要らない
-- **この表は案です。** ピンの最終的な割り当ては、STM32CubeMX の `.ioc` を正とします。`.ioc` を作るときに、データシートと CubeMX で次を確かめます
-  - マルチボンドのピン（1 つのパッドに複数の GPIO がつながっているもの。PA11/PA9、PA12/PA10 など）の扱いと、使わない側の設定
-  - PA14-BOOT0 の起動条件（オプションバイトの設定によっては、PA14 の状態で起動先が変わる）
-  - PC14、PC15 を普通の入力に使うときの条件（LSE の端子と兼用）
-  - USART1 の TX と RX を PA0 と PA1 の AF4 に出せること
+| ピン | 用途 | User Label | 設定 |
+| --- | --- | --- | --- |
+| PB7 | USART1 RX（← CYD TX） | | AF0、内部プルアップ（下を参照） |
+| PC14 | USART1 TX（→ CYD RX） | | AF0、直列 100Ω |
+| PA0 | UP | `button_up` | 入力、内部プルアップ |
+| PA1 | DOWN | `button_down` | 同上 |
+| PA2 | LEFT | `button_left` | 同上 |
+| PA3 | RIGHT | `button_right` | 同上 |
+| PA4 | A | `button_A` | 同上 |
+| PA5 | B | `button_B` | 同上 |
+| PA6 | C | `button_C` | 同上 |
+| PA7 | D | `button_D` | 同上 |
+| PA8 | E | `button_E` | 同上 |
+| PA11（PA9 とマルチボンド） | F | `button_F` | 同上 |
+| PA12（PA10 とマルチボンド） | SELECT | `button_select` | 同上 |
+| PB6 | START | `button_start` | 同上 |
+| PC15 | 状態 LED | `status_led` | 出力、初期値 low（[Status LED](#status-led)） |
+| PA13 | SWDIO | | 残す |
+| PA14 | SWCLK（BOOT0 と兼用） | | 残す |
+| PF2 | NRST | | 残す |
 
-English supplement: the STM32 pin table is a draft; the CubeMX .ioc is the source of truth. Check multi-bonded pads, the PA14-BOOT0 boot condition and PC14/PC15 as plain inputs when creating it.
+- ボタンは押すと GND につながる（active low）。基板に外付けのプルアップ（10kΩ 程度）があり、内部プルアップも保険として有効にしている
+- PA11 と PA12 は、PA9 と PA10 が同じパッドにつながっている（マルチボンド。CubeMX では `PA11 [PA9]` のように出る）。PA9 と PA10 は設定せず、使わないままにする
+- PC14 と PC15 は LSE（32.768 kHz の水晶）の端子と兼用で、出力の駆動力が小さい。TX の 1 本と LED には足りる見込みだが、LED の電流は 1〜2 mA 程度に抑える（直列の抵抗で決める）。許される電流はデータシートで確かめる
+- PB7（USART1 RX）は内部プルアップを有効にしてある。つながっている間は CYD の TX が駆動するので要らないが、ケーブルを抜いたときに RX が浮いて、ノイズをでたらめなバイトとして受けないようにするため。TX（PC14）は自分で駆動するのでプルなし
+- PA14-BOOT0 の起動条件（オプションバイトの設定によっては、起動時の PA14 の状態で起動先が変わる）は、書き込みのときにデータシートとオプションバイトで確かめる
+
+English supplement: pins follow controller/stm32c011/stm32c011.ioc (source of truth). Buttons have external ~10k pull-ups plus internal pull-ups as insurance. Leave the multi-bonded PA9/PA10 unconfigured. PC14/PC15 are LSE pins with weak drive. PB7 (RX) has the internal pull-up so the line does not float when the cable is unplugged.
+
+### Status LED
+
+PC15 の LED で、パッドの状態を表します。
+
+| 状態 | LED |
+| --- | --- |
+| 電源が入っていて、まだ問い合わせが来ていない | 点灯 |
+| 接続中（問い合わせが続けて来ている） | 速い点滅（問い合わせを受けるたびに数え、約 100 ms ごとに反転） |
+| 問い合わせが途絶えた（例 200 ms より長く来ない） | 遅い点滅（例 約 500 ms ごとに反転） |
+
+- LED はパッドが自分で決める。CYD から LED を操作するコマンド（JVS の汎用出力、コマンド `32`）は、今は作らない
+
+English supplement: on = powered, no poll yet; fast blink (toggle about every 100 ms while polls arrive) = connected; slow blink = no poll for a while (e.g. >200 ms). The JVS general-purpose output command (32) is not planned now.
 
 ## Packet Format
 
@@ -186,24 +202,25 @@ English supplement: the pad answers DST 0x01 even before F1, so a hot-plugged pa
 
 JVS のプレイヤーのビット配置（1 = 押している）と `GE_BTN_*`（`components/engine/ge_core/include/ge_core.h`）の対応です。
 
-| byte | bit | JVS | `GE_BTN_*` | GE の bit |
-| --- | --- | --- | --- | --- |
-| 0 | 7 | START | `GE_BTN_START` | 10 |
-| 0 | 6 | SERVICE | なし（常に 0） | |
-| 0 | 5 | UP | `GE_BTN_UP` | 0 |
-| 0 | 4 | DOWN | `GE_BTN_DOWN` | 1 |
-| 0 | 3 | LEFT | `GE_BTN_LEFT` | 2 |
-| 0 | 2 | RIGHT | `GE_BTN_RIGHT` | 3 |
-| 0 | 1 | B1 | `GE_BTN_A` | 4 |
-| 0 | 0 | B2 | `GE_BTN_B` | 5 |
-| 1 | 7 | B3 | `GE_BTN_X` | 6 |
-| 1 | 6 | B4 | `GE_BTN_Y` | 7 |
-| 1 | 5 | B5 | `GE_BTN_L` | 8 |
-| 1 | 4 | B6 | `GE_BTN_R` | 9 |
-| 1 | 3 | B7 | `GE_BTN_SELECT` | 11 |
-| 1 | 2..0 | B8..B10 | なし（常に 0） | |
+| byte | bit | JVS | `GE_BTN_*` | GE の bit | パッドのピン |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 7 | START | `GE_BTN_START` | 10 | PB6 |
+| 0 | 6 | SERVICE | なし（常に 0） | | |
+| 0 | 5 | UP | `GE_BTN_UP` | 0 | PA0 |
+| 0 | 4 | DOWN | `GE_BTN_DOWN` | 1 | PA1 |
+| 0 | 3 | LEFT | `GE_BTN_LEFT` | 2 | PA2 |
+| 0 | 2 | RIGHT | `GE_BTN_RIGHT` | 3 | PA3 |
+| 0 | 1 | B1 | `GE_BTN_A` | 4 | PA4 |
+| 0 | 0 | B2 | `GE_BTN_B` | 5 | PA5 |
+| 1 | 7 | B3 | `GE_BTN_C` | 6 | PA6 |
+| 1 | 6 | B4 | `GE_BTN_D` | 7 | PA7 |
+| 1 | 5 | B5 | `GE_BTN_E` | 8 | PA8 |
+| 1 | 4 | B6 | `GE_BTN_F` | 9 | PA11 |
+| 1 | 3 | B7 | `GE_BTN_SELECT` | 11 | PA12 |
+| 1 | 2..0 | B8..B10 | なし（常に 0） | | |
 
-- SERVICE と B8..B10 は、パッドは常に 0 を送り、CYD は無視する。予備の PC15 を使うときは SERVICE に割り当てる案
+- ボタンの名前 A..F は、パッドの User Label（`button_A`..`button_F`）に合わせている（JVS の B1..B6 の順）
+- SERVICE と B8..B10 は、パッドは常に 0 を送り、CYD は無視する（空いているピンはないので、SERVICE は付けない）
 - システムの byte（JVS ではテストボタンなど）は常に 0
 - パッドの中ではボタンを `GE_BTN_*` と同じ並びで持たず、送るときに JVS の配置に並べ替える。CYD は受け取った 2 byte をこの表で `GE_BTN_*` に戻す
 
@@ -291,7 +308,7 @@ held = BOOT | cyd_buttons_i2c_read() | cyd_pad_uart_read();
 
 STM32C011 のファームの方針です。
 
-- クロックは HSI48（外付けの水晶は使わない）
+- クロックは HSI48 を 4 で割った 12 MHz（SYSCLK、AHB、APB、USART1 とも 12 MHz。外付けの水晶は使わない）。115200 bps の誤差は約 0.16% で、UART には十分。ボタンを 1 ms ごとに読み、1 byte ずつ割り込みで受けるだけなので、速さも足りる
 - 1 ms ごと（SysTick など）に 12 本の GPIO を読む
 - チャタリングの除去は、最初の変化をすぐに確定し、そのピンのそれ以降の変化を 5 ms 無視する（lock-out、eager debounce）。除去のために遅れることはない。押した状態は少なくとも 5 ms 続いて見えるので、4 ms 周期の問い合わせで取りこぼさない
 - USART1 の受信割り込みで 1 byte ずつ受け取り、状態機械でパケットを組み立てる（`pad_proto` の逐次解析）
@@ -302,13 +319,13 @@ English supplement: eager debounce: the first edge is reported at once and furth
 
 ## Code Layout
 
-実装するときの案です。どれもまだありません。
+実装するときの案です。`controller/stm32c011/` の CubeMX のプロジェクト以外は、まだありません。
 
 | 場所 | 内容 |
 | --- | --- |
 | `components/platform/pad_proto/` | パケットの組み立て、エスケープ、SUM、逐次解析（状態機械）。純粋な C で、ESP-IDF のヘッダーを使わない。CYD、STM32 のファーム、host テストで共有する |
 | `components/platform/cyd_pad_uart/` | ESP-IDF の UART ドライバを使う CYD 側の部品。入力タスク `cyd_pad_uart` と `cyd_pad_uart_read()` などを持つ |
-| `controller/stm32c011/` | STM32 のファーム。ユーザーが STM32CubeMX で作る（下を参照） |
+| `controller/stm32c011/` | STM32 のファーム。CubeMX のプロジェクトはユーザーが作った（下を参照）。アプリのコードはこれから |
 | `test/host/test_pad_proto.c` | `pad_proto` の host テスト。`test/host/run.sh` に `cyd_buttons_i2c_logic` と同じ形で加える |
 
 シミュレーターは変えません（キーボードがボタンのまま）。
@@ -330,20 +347,22 @@ I2C ボタンと同じピンなので、両方を有効にしたときは、ビ�
 
 ### STM32CubeMX Settings
 
-`controller/stm32c011/` は、ユーザーが STM32CubeMX で作ります（エージェントは作らない）。そのときの設定です。
+`controller/stm32c011/` は、ユーザーが STM32CubeMX（6.19.0、STM32Cube FW_C0 V1.4.1）で作りました（エージェントは作らず、生成し直さない）。設定は `stm32c011.ioc` のとおりで、要点は次のとおりです。
 
 | 項目 | 設定 |
 | --- | --- |
 | MCU | STM32C011F4P6（TSSOP20） |
-| Project Manager の Toolchain / IDE | CMake |
-| Advanced Settings のドライバ | 全部 LL |
-| RCC / クロック | HSI48（SYSCLK 48 MHz） |
+| Project Manager の Toolchain / IDE | CMake（`cmake/gcc-arm-none-eabi.cmake` と `cmake/starm-clang.cmake` が生成される） |
+| Code Generator のライブラリのコピー | 必要なファイルだけ |
+| Advanced Settings のドライバ | LL（RCC、GPIO、USART1、CORTEX_M0+） |
+| RCC / クロック | HSI48 / 4 = SYSCLK 12 MHz（AHB、APB も 12 MHz） |
 | SYS | Debug: Serial Wire（PA13、PA14 を SWD に残す） |
-| USART1 | Asynchronous、115200 bps、8 bit、パリティなし、ストップ 1 bit。TX = PA0、RX = PA1。NVIC で USART1 の割り込みを有効に |
-| GPIO（ボタン 12 本） | [Wiring](#stm32c011f4p6) の表のピンを GPIO_Input、Pull-up。User Label を `BTN_UP` などにする |
-| PC15 | 予備。未設定のまま |
+| USART1 | Asynchronous、115200 bps、8 bit、パリティなし、ストップ 1 bit。TX = PC14、RX = PB7（どちらも AF0）。NVIC で USART1 の割り込みを有効 |
+| GPIO（ボタン 12 本） | [Wiring](#stm32c011f4p6) の表のピンを GPIO_Input、Pull-up。User Label は `button_up` など |
+| PC15 | GPIO_Output、初期値 low、User Label `status_led` |
+| PB7 のプル | Pull-up（ケーブルを抜いたときに RX が浮かないように。[Wiring](#stm32c011f4p6)） |
 
-CMake にすれば、arm-none-eabi-gcc でのビルドと、STM32CubeIDE での利用を両立できる見込みです。LL と CMSIS は CubeMX が `Drivers/` に生成します。
+CMake なので、arm-none-eabi-gcc でのビルドと、STM32CubeIDE での利用を両立できる見込みです。LL と CMSIS は CubeMX が `Drivers/` に生成します。
 
 ### Adding pad_proto
 
@@ -351,10 +370,10 @@ CubeMX で生成した後に、次のように足します。
 
 - CubeMX が生成したコードは、`/* USER CODE BEGIN */` と `/* USER CODE END */` の区画の外を手で直さない（作り直したときに消えるため）
 - アプリのコードは別のファイル（例 `App/pad_app.c`）に置き、`main.c` の USER CODE の区画から呼ぶ（初期化と、メインループ）
-- `pad_proto` は、トップの `CMakeLists.txt` の USER CODE の区画（または生成されない別の CMake ファイル）で `target_sources` を使い、`../../components/platform/pad_proto/` から足す。インクルードのパスも同じ場所に加える
+- `pad_proto` とアプリのファイルは、トップの `CMakeLists.txt` の、ユーザー用に空けてある場所に足す。生成された `CMakeLists.txt` には USER CODE の区画はなく、代わりに `target_sources` の `# Add user sources here`、`target_include_directories` の `# Add user defined include paths`、`target_compile_definitions` の `# Add user defined symbols` などのコメントがある（ファイルの先頭のコメントのとおり、CubeMX はこのファイルを最初に 1 回だけ生成し、作り直さない）。ここで `../../components/platform/pad_proto/` のソースとインクルードのパスを加える。CubeMX が作り直す `cmake/stm32cubemx/CMakeLists.txt` は直さない
 - 割り込みのハンドラ（`stm32c0xx_it.c`）では、USER CODE の区画から `pad_app` の関数を呼ぶ
 
-English supplement: never edit CubeMX-generated code outside USER CODE blocks; put app code in separate files and pull pad_proto in from ../../components/platform/pad_proto/ via target_sources.
+English supplement: never edit CubeMX-generated C code outside USER CODE blocks; put app code in separate files. The top-level CMakeLists.txt is generated once and has "# Add user sources here" style slots instead of USER CODE blocks: add pad_proto from ../../components/platform/pad_proto/ there, not in cmake/stm32cubemx/.
 
 ## Bring-up Without The Controller
 
@@ -372,6 +391,8 @@ STM32 の基板ができる前に、CYD 側を確かめる案です。
 - [ ] パッドをつないで起動すると、ID と機能（1 player、12 buttons）がログに出る
 - [ ] 12 ボタンが全部、[Button Map](#button-map) のとおりに効く
 - [ ] 方向キーと A などの同時押しが効く
+- [ ] 状態 LED（PC15）が、電源だけで点灯、接続中は速い点滅、CYD を止めると遅い点滅になる（[Status LED](#status-led)）
+- [ ] CYD とのケーブルを抜いたパッドが、RX のノイズで誤動作しない（LED が遅い点滅のまま）
 - [ ] パッドを挿し直したとき（3.3V も一緒につながる）に、CYD がリセットしない（突入電流で電圧が下がらない）
 - [ ] 動かしている途中でパッドを抜くと、押していたボタンが残らない（`held` が 0 になる）。挿し直すと、約 1 秒で復帰し、ログに出る
 - [ ] 2 m のケーブルで、エラーの数が増えない（数分ボタンを押し続けて確かめる）

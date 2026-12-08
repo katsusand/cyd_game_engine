@@ -62,7 +62,7 @@ tools/sim/build/cyd_game_sim --export out --frames 1,30,100 --input 100=START --
 
 ウィンドウも時計も使わずに tick を 1 つずつ進め、`--frames` に書いた tick の後の画面を `out/frame_NNNNN.png` に書き出します。
 
-- `--input TICK=BUTTONS` は、その tick 以降に押しているボタンを指定する。ボタンは `START` や `LEFT+A` のように書き、`TICK=` だけなら何も押していない状態になる
+- `--input TICK=BUTTONS` は、その tick 以降に押しているボタンを指定する。ボタンは `START` や `LEFT+A` のように書き（名前は `UP` `DOWN` `LEFT` `RIGHT` `A`..`F` `START` `SELECT`）、`TICK=` だけなら何も押していない状態になる
 - `--touch TICK=X,Y` は、その tick 以降、画面の (X, Y)（0..319、0..239）に触れ続けている状態にする。`--touch TICK=up` で離す。座標は上の Touch の手順で生の値を通るので、補正の結果が反映される
 - `--calibrate` は、デモの前に補正の画面から始める。SAVE を押すとデモに移る
 - 同じ引数なら、毎回同じ PNG ができる。描画を変えていないことは、変更前と変更後の書き出しを byte 単位で比べて確かめる（`diff -r`）

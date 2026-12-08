@@ -5,7 +5,7 @@
  * descriptors and decoding. No ESP-IDF headers, so it is host-testable.
  *
  * Default button map: expander bit n (0..11) -> mask bit n:
- *   0 UP, 1 DOWN, 2 LEFT, 3 RIGHT, 4 A, 5 B, 6 X, 7 Y, 8 L, 9 R, 10 START, 11 SELECT
+ *   0 UP, 1 DOWN, 2 LEFT, 3 RIGHT, 4 A, 5 B, 6 C, 7 D, 8 E, 9 F, 10 START, 11 SELECT
  * This is identical to the engine's GE_BTN_* values (ge_core.h: UP = 1<<0 ...
  * SELECT = 1<<11); ge_core.h is deliberately not included here. Bits 12..15
  * are ignored. Buttons are active low (pressed = 0).

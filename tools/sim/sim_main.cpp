@@ -349,8 +349,8 @@ bool parse_buttons(const std::string &text, uint32_t *out)
 {
     static const std::map<std::string, uint32_t> NAMES = {
         { "UP", GE_BTN_UP }, { "DOWN", GE_BTN_DOWN }, { "LEFT", GE_BTN_LEFT }, { "RIGHT", GE_BTN_RIGHT },
-        { "A", GE_BTN_A }, { "B", GE_BTN_B }, { "X", GE_BTN_X }, { "Y", GE_BTN_Y }, { "L", GE_BTN_L },
-        { "R", GE_BTN_R }, { "START", GE_BTN_START }, { "SELECT", GE_BTN_SELECT },
+        { "A", GE_BTN_A }, { "B", GE_BTN_B }, { "C", GE_BTN_C }, { "D", GE_BTN_D }, { "E", GE_BTN_E },
+        { "F", GE_BTN_F }, { "START", GE_BTN_START }, { "SELECT", GE_BTN_SELECT },
     };
     *out = 0;
     std::stringstream ss(text);

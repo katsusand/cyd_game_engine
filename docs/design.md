@@ -267,7 +267,7 @@ cyd_game_engine/
   games/
     <name>/        ゲームごとのコードとアセット
   controller/
-    stm32c011/     UART パッドのファーム。ユーザーが STM32CubeMX で作る（予定、M2b。uart_pad.md）
+    stm32c011/     UART パッドのファーム。CubeMX のプロジェクトはユーザーが作った。アプリは予定（M2b。uart_pad.md）
   main/            どのゲームを起動するかを選ぶ（menuconfig の Game app）
   third_party/
     lovyangfx_upstream/  git submodule
@@ -333,6 +333,6 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 - DMA を有効にしたとき、空きヒープと転送速度がどう変わるか（1 台で確認済み: DMA on では転送と合成が重なる。空きヒープは DMA の有無で変わらず 337KB。[m0_benchmark.md](m0_benchmark.md#results)）
 - flash を QIO や 80MHz にできるか（rodata の読み出し速度に効く）
 - I2C エキスパンダーのどの型番を使うか。I2C は近距離用（本体の近くのボタン）になったので、優先度は下げる。手に入りやすい MCP23017 が有力（M2 では PCF8574、TCA9555、MCP23017 を選べる）
-- STM32C011F4P6 のピン割り当ての要確認点（`.ioc` を作るときに確かめる）: マルチボンドのピン、PA14-BOOT0 の起動条件、PC14/PC15 を入力に使う条件、USART1 を PA0/PA1 に出せること（[uart_pad.md](uart_pad.md#stm32c011f4p6)）
+- STM32C011F4P6 のピン割り当ては、ユーザーが作った `controller/stm32c011/stm32c011.ioc` で決まった（USART1 は PC14 TX、PB7 RX。ボタンは PA0..PA8、PA11、PA12、PB6。PC15 は状態 LED）。残るのは PA14-BOOT0 の起動条件の確認（[uart_pad.md](uart_pad.md#stm32c011f4p6)）
 - BGM を鳴らすか。鳴らすなら DAC のミキサーを作るか
 - 日本語フォントに何を使うか（ライセンスと文字数）
