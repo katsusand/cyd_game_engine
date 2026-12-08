@@ -18,8 +18,8 @@ typedef struct {
     uint32_t requests;     /* valid packets addressed to the pad */
     uint32_t replies;      /* packets sent */
     uint32_t uart_errors;  /* ORE / FE / NE seen; the packet in progress is dropped */
-    uint32_t sum_errors;   /* decoder ERR_SUM (answered with STATUS 03) */
-    uint32_t overflows;    /* decoder ERR_OVERFLOW (answered with STATUS 04) */
+    uint32_t sum_errors;   /* decoder ERR_SUM, any DST (STATUS 03 only to 0x01 / 0xFF) */
+    uint32_t overflows;    /* decoder ERR_OVERFLOW, any DST (STATUS 04 only to 0x01 / 0xFF) */
     uint32_t format_errors;/* decoder ERR_FORMAT (LEN 0), ignored */
     uint32_t dropped;      /* request or error reply lost because one was still pending */
 } pad_app_stats_t;

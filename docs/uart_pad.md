@@ -145,6 +145,10 @@ English supplement: LEN and SUM are computed on unescaped bytes; escaping is app
 
 STATUS が `01` のときは、続いてコマンドごとに REPORT（`01` 正常、`02` パラメーターの誤り）と、そのコマンドのデータが並びます。1 つのパケットに複数のコマンドを入れてもよい（JVS と同じ）ですが、CYD は 1 つのパケットに 1 つのコマンドだけを入れて送ります。パッドは、自分のアドレス（0x01）とブロードキャスト（0xFF）以外にあてたパケットを無視します。
 
+STATUS `03`（SUM エラー）と `04`（あふれ）も、DST が 0x01 か 0xFF のパケットにだけ返します。ほかのあて先（例 これから足すかもしれない 0x02 のシンセ）のパケットは、壊れていても応答せずに捨てます。同じ線に別のノードあてのパケットが流れても、CYD に頼んでいない応答が届かないようにするためです。
+
+English supplement: STATUS 03/04 are sent only for broken packets whose DST is 0x01 or 0xFF; broken packets to other addresses (e.g. a future synth at 0x02) are dropped silently.
+
 ### Example
 
 スイッチ読み出し（`20 01 02`）の要求（CYD → パッド、7 byte）:
@@ -235,7 +239,7 @@ CYD 側（`cyd_pad_uart`）の動きです。パッドは、ゲームのタス�
 
 - FreeRTOS のタスク `cyd_pad_uart` を core 0 に置く（[design.md](design.md#game-loop) で core 0 を入力と音のタスクに充てている。スタックは Memory Budget の「入力 4KB」）。優先度は 6（ゲームのタスクは core 1 の 5。core 0 にあるのは ESP-IDF のシステムのタスク（ipc、esp_timer。どちらも上）と idle だけ。入力タスクはほとんど寝ているので、上にしても他を邪魔しない）
 - 決まった周期（既定 4 ms、約 250 Hz。Kconfig `CYD_PAD_UART_POLL_MS`）で、スイッチ読み出し（`20 01 02`）を送り、応答をタイムアウト付き（例 3 ms）で待つ。ESP-IDF の UART ドライバの読み出し（`uart_read_bytes()`）で待ってかまわない（ゲームのタスクではないため）。送る前に `uart_flush_input()` で古い受信を捨てる。DST が 0x00 以外のパケットは読み飛ばし、SUM の誤りや形の誤り（LEN）が来たら待たずにその回を失敗にする
-- パッドは、SUM の誤りやあふれを受けると、1 byte の DATA（STATUS `03` か `04`）で応答する（[Firmware Details](#firmware-details)）。スイッチ読み出しへの応答がこの形なら、`cyd_pad_uart_logic_switch_reply()` は STATUS が `01` でないので BAD_STATUS（エラーの数の「status」）にする。`F1` への応答なら、接続とはみなさない。要求に対応しない遅れた応答（例 SUM の壊れたブロードキャストのリセットへの STATUS `03`）は、次の要求を送る前の `uart_flush_input()` で捨てる
+- パッドは、DST が 0x01 か 0xFF のパケットで SUM の誤りやあふれを受けると、1 byte の DATA（STATUS `03` か `04`）で応答する（[Response](#response)、[Firmware Details](#firmware-details)）。スイッチ読み出しへの応答がこの形なら、`cyd_pad_uart_logic_switch_reply()` は STATUS が `01` でないので BAD_STATUS（エラーの数の「status」）にする。`F1` への応答なら、接続とはみなさない。要求に対応しない遅れた応答（例 SUM の壊れたブロードキャストのリセットへの STATUS `03`）は、次の要求を送る前の `uart_flush_input()` で捨てる
 - 有効な応答なら、ボタンの状態を `GE_BTN_*` に直して、ゲームのタスクと共有する状態を更新する
 - 周期は `vTaskDelayUntil()` で刻む（応答を待った時間の分だけ周期が延びないように）。ms 単位の周期にできるのは、`sdkconfig.defaults` で `CONFIG_FREERTOS_HZ=1000` にしてあるため（100 Hz だと 10 ms 単位になる）
 
@@ -348,7 +352,7 @@ English supplement: eager debounce: the first edge is reported at once and furth
 - 受信の割り込み: CubeMX は NVIC で USART1 の割り込みを有効にするが、USART の割り込み要因は有効にしない。`pad_app_init()` がエラーのフラグを消し、RDR を空にしてから RXNE（C0 では RXNE_RXFNE。FIFO は無効）の割り込みを有効にする
 - 受信のエラー: ORE、FE、NE のどれかが立っていたら、3 つとも ICR で消し（ORE を残すと受信が止まる）、組み立て途中のパケットを捨て、その byte も捨てる
 - 要求の受け渡し: あて先が 0x01 か 0xFF の正しいパケットは、1 つだけの「保留中の要求」の枠に写してフラグを立てる。枠がふさがっているときに来た要求は捨てて数える（CYD は応答を待ってから次を送るので、ふつうは起きない）。メインループは要求を手元に写してすぐに枠を空けるので、応答を送っている間も次の要求を受けられる
-- 逐次解析のエラーへの応答: SUM の誤りには STATUS `03`、あふれ（LEN - 1 > 32）には STATUS `04` を、1 byte の DATA で返す（CYD がタイムアウトを待たずに失敗を数えられるように）。LEN = 0 は数えるだけで応答しない
+- 逐次解析のエラーへの応答: DST が 0x01 か 0xFF なら、SUM の誤りには STATUS `03`、あふれ（LEN - 1 > 32）には STATUS `04` を、1 byte の DATA で返す（CYD がタイムアウトを待たずに失敗を数えられるように）。ほかのあて先のときは応答しない（[Response](#response)）。どちらも DST にかかわらず `sum_errors`、`overflows` に数える。LEN = 0 は数えるだけで応答しない
 - 応答: `pad_proto_pad_handle()` に確定したボタンの状態と ID `CYD-PAD;STM32C011;v1` を渡して DATA を作り、`pad_proto_encode()` でホスト（0x00）あてのパケットにして送る
 - 送信: TXE（TXFNF）を待って 1 byte ずつ書く（ポーリング）。ふつうは 9 byte（約 0.8 ms）、最大 71 byte（約 6.2 ms）。全二重で DE のピンもないので、TC は待たない。送っている間も SysTick と受信の割り込みは動く
 - 寝るとき: 割り込みを禁止してフラグを確かめ、禁止したまま `__WFI()` で寝て、起きてから許可する（確かめた直後に来た要求で、次の割り込みまで待たされないように）
@@ -356,7 +360,7 @@ English supplement: eager debounce: the first edge is reported at once and furth
 - 数: `pad_app_stats`（`requests`、`replies`、`uart_errors`、`sum_errors`、`overflows`、`format_errors`、`dropped`）。デバッガーで読む
 - printf と malloc は使わない
 
-English supplement: SysTick (1 ms) scans and debounces, the USART1 RX ISR decodes and hands one pending request to the main loop, which replies by polled TX and otherwise sleeps in WFI. Decoder SUM errors get STATUS 03 and overflows STATUS 04. A reset (F0 D9) sends nothing and does not touch the decoder, which is already idle after every complete packet.
+English supplement: SysTick (1 ms) scans and debounces, the USART1 RX ISR decodes and hands one pending request to the main loop, which replies by polled TX and otherwise sleeps in WFI. Decoder SUM errors get STATUS 03 and overflows STATUS 04, only when DST is 0x01 or 0xFF (counted for any DST). A reset (F0 D9) sends nothing and does not touch the decoder, which is already idle after every complete packet.
 
 ## Code Layout
 
@@ -464,8 +468,8 @@ cmake --preset Debug && cmake --build --preset Debug       # build/Debug/stm32c0
 
 | ビルド | FLASH（16 KB） | RAM（6 KB） |
 | --- | --- | --- |
-| Release（-Os） | 4184 B（26%） | 1696 B（28%） |
-| Debug（-O0） | 8716 B（53%） | 1704 B（28%） |
+| Release（-Os） | 4204 B（26%） | 1696 B（28%） |
+| Debug（-O0） | 8752 B（53%） | 1704 B（28%） |
 
 - RAM のうち 1536 B は、リンカースクリプトが取っておくヒープ（0x200）とスタック（0x400）。アプリとドライバの静的な変数は 160 B 程度
 - いちばん深いスタックの使い方は `pad_app_poll()` の 184 B（`-fstack-usage` の `.su`）

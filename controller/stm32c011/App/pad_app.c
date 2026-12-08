@@ -208,13 +208,22 @@ void pad_app_usart1_irq(void)
             queue_request(s_dec.data, s_dec.data_len, 0);
         }
         break;
+    /* Broken packets are counted whatever their DST, but answered (1-byte
+     * STATUS 03 / 04) only when DST is ours or broadcast: the line also
+     * carries packets for other nodes (e.g. a synth at 0x02), and the CYD
+     * must not get replies it did not ask the pad for. The decoder has
+     * parsed DST before it can report either error. */
     case PAD_PROTO_FEED_ERR_SUM:
         pad_app_stats.sum_errors++;
-        queue_request(NULL, 0, PAD_PROTO_STATUS_SUM_ERROR);
+        if (pad_proto_pad_accepts(s_dec.dst)) {
+            queue_request(NULL, 0, PAD_PROTO_STATUS_SUM_ERROR);
+        }
         break;
     case PAD_PROTO_FEED_ERR_OVERFLOW:
         pad_app_stats.overflows++;
-        queue_request(NULL, 0, PAD_PROTO_STATUS_OVERFLOW);
+        if (pad_proto_pad_accepts(s_dec.dst)) {
+            queue_request(NULL, 0, PAD_PROTO_STATUS_OVERFLOW);
+        }
         break;
     case PAD_PROTO_FEED_ERR_FORMAT:
         pad_app_stats.format_errors++;
