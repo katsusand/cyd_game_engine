@@ -48,12 +48,12 @@ English supplement: all sources are OR-ed into one mask before edge detection, s
 | タッチ | `touching`、`touch_x`、`touch_y`（補正済みの画面座標）、`touch_raw_x`、`touch_raw_y` | 毎 tick |
 | タッチパッド | ゲームが登録した領域のボタン | エンジンが毎 tick |
 | I2C エキスパンダー | `GE_BTN_UP` から `GE_BTN_SELECT` | 毎 tick（Kconfig で選んだときだけ） |
-| UART パッド（M2b、未実装） | `GE_BTN_UP` から `GE_BTN_SELECT` | 入力タスクが tick と非同期に読み（既定 4 ms ごと）、毎 tick その結果を読む。[uart_pad.md](uart_pad.md) |
+| UART パッド（M2b。コードは完了、実機の確認はこれから） | `GE_BTN_UP` から `GE_BTN_SELECT` | 入力タスクが tick と非同期に読み（既定 4 ms ごと）、毎 tick その結果を読む（Kconfig `CYD_PAD_UART_ENABLED` のときだけ）。[uart_pad.md](uart_pad.md) |
 
 - タッチは `xpt2046_softspi_get_raw()` を毎 tick 1 回呼びます。ソフトウェア SPI なので、1 回の読み取りに何 µs かかるかを、起動時に 1 回だけ計ってログに出します（`touch read takes ... us`）
 - 生の値を `ge_touch_map_t`（保存した補正、なければ既定の範囲）で画面座標に変え、画面の内側に切り詰めます
 - タッチを無効にした設定（`CYD_TOUCH_ENABLED` なし）では、タッチは常に `touching = false` で、補正の画面も出ません
-- UART パッドは、2 m 程度のケーブルでつなぐ外付けコントローラー用です（STM32C011、JVS 風のプロトコル）。I2C エキスパンダーと同じ GPIO27 と GPIO22 を使うので、同時には使えません
+- UART パッドは、2 m 程度のケーブルでつなぐ外付けコントローラー用です（STM32C011、JVS 風のプロトコル）。I2C エキスパンダーと同じ GPIO27 と GPIO22 を使うので、同時には使えません（同じピンで両方を有効にすると、ビルドが `#error` で止まる）
 
 ## Touch Calibration
 
@@ -199,9 +199,9 @@ English supplement: SDA/SCL need external ~4.7k pull-ups (usually on the module)
 実機で確かめる項目です。外付けボタンの項目は、モジュールが届いてからです。
 
 - [ ] NVS を消した後の最初の起動（`idf.py erase-flash` の後など）で、補正の画面が出る。ログに `touch calibration: default range` が出る
-- [ ] 4 点を 2 回押すと、確認の画面（SAVE と RETRY）が出る。目印を押した場所が、画面の位置と合っている
+- [x] 4 点を 2 回押すと、確認の画面（SAVE と RETRY）が出る。目印を押した場所が、画面の位置と合っている
 - [ ] 2 回目をわざと雑に押すと `MISMATCH` が出て、round 1 からやり直しになる
-- [ ] `SAVE` を押すとデモが始まる。再起動しても補正の画面が出ず、ログに `touch calibration: saved` が出る。タッチした場所と、デモの動きが合っている
+- [x] `SAVE` を押すとデモが始まる。再起動しても補正の画面が出ず、ログに `touch calibration: saved` が出る。タッチした場所と、デモの動きが合っている
 - [ ] リセットを押した後、起動時の画面の「Hold BOOT: touch calibration」が出ている間（1 秒）に BOOT を押し続けると、補正の画面が出る。押さなければそのままデモが始まり、ヒントの文字が画面に残らない
 - [ ] 補正の画面で BOOT（START）を押すと、保存せずにデモに進む。そのあと再起動すると、補正の画面がもう一度出る（保存していない場合）
 - [ ] 補正を始めるために BOOT を押し続けたあとも、デモが勝手に一時停止にならない
@@ -219,3 +219,13 @@ English supplement: SDA/SCL need external ~4.7k pull-ups (usually on the module)
 - [ ] TCA9555: 同じく bit 0..11 が表のとおりに動く
 - [ ] MCP23017: 同じく bit 0..11 が表のとおりに動く
 - [ ] ボタンを押している間もフレームが止まらない（`dropped ticks` が増えない）
+
+## Results
+
+| 日付 | 項目 | 結果 |
+| --- | --- | --- |
+| 2026-12-08 | タッチ補正 | 実機で補正の画面を最後まで操作でき、保存できた |
+| 2026-12-08 | タッチ | 補正の後、タッチの動きは良好 |
+
+- 上の 2 つ以外の項目（MISMATCH、RETRY、BOOT でのやり直しと抜け方、方向パッドの斜め、`touch read takes`、80MHz での fps）は、まだ結果を記録していません
+- 外付けボタンは、チップが届いてから確かめます

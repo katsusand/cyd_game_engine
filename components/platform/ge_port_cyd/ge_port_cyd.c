@@ -4,6 +4,7 @@
 
 #include "cyd_buttons_i2c.h"
 #include "cyd_lcd.h"
+#include "cyd_pad_uart.h"
 #include "driver/gpio.h"
 #include "esp_check.h"
 #include "esp_log.h"
@@ -75,7 +76,8 @@ static void port_idle_us(void *ctx, int64_t us)
 static void port_read_input(void *ctx, ge_raw_input_t *out)
 {
     (void)ctx;
-    out->held = ((gpio_get_level(BOOT_GPIO) == 0) ? GE_BTN_START : 0) | cyd_buttons_i2c_read();
+    out->held = ((gpio_get_level(BOOT_GPIO) == 0) ? GE_BTN_START : 0) | cyd_buttons_i2c_read() |
+                cyd_pad_uart_read();
     out->touching = false;
     out->touch_x = 0;
     out->touch_y = 0;
@@ -251,6 +253,7 @@ esp_err_t ge_port_cyd_init(ge_platform_t *platform, ge_pixel_t **strip_a, ge_pix
     ESP_RETURN_ON_ERROR(gpio_config(&boot), TAG, "BOOT gpio");
     ESP_RETURN_ON_ERROR(cyd_lcd_init(), TAG, "lcd");
     ESP_RETURN_ON_ERROR(cyd_buttons_i2c_init(), TAG, "i2c buttons");
+    ESP_RETURN_ON_ERROR(cyd_pad_uart_init(), TAG, "uart pad");
     touch_init();
     if (s_touch_ready && boot_window_wants_calibration()) {
         ESP_LOGI(TAG, "BOOT held in the boot window: touch calibration requested");
