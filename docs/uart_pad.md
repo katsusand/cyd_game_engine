@@ -145,9 +145,9 @@ English supplement: LEN and SUM are computed on unescaped bytes; escaping is app
 
 STATUS が `01` のときは、続いてコマンドごとに REPORT（`01` 正常、`02` パラメーターの誤り）と、そのコマンドのデータが並びます。1 つのパケットに複数のコマンドを入れてもよい（JVS と同じ）ですが、CYD は 1 つのパケットに 1 つのコマンドだけを入れて送ります。パッドは、自分のアドレス（0x01）とブロードキャスト（0xFF）以外にあてたパケットを無視します。
 
-STATUS `03`（SUM エラー）と `04`（あふれ）も、DST が 0x01 か 0xFF のパケットにだけ返します。ほかのあて先（例 これから足すかもしれない 0x02 のシンセ）のパケットは、壊れていても応答せずに捨てます。同じ線に別のノードあてのパケットが流れても、CYD に頼んでいない応答が届かないようにするためです。
+STATUS `03`（SUM エラー）と `04`（あふれ）も、DST が 0x01 か 0xFF のパケットにだけ返します。ほかのあて先（例 0x02 のシンセ。[sound.md](sound.md)）のパケットは、壊れていても応答せずに捨てます。同じ線に別のノードあてのパケットが流れても、CYD に頼んでいない応答が届かないようにするためです。
 
-English supplement: STATUS 03/04 are sent only for broken packets whose DST is 0x01 or 0xFF; broken packets to other addresses (e.g. a future synth at 0x02) are dropped silently.
+English supplement: STATUS 03/04 are sent only for broken packets whose DST is 0x01 or 0xFF; broken packets to other addresses (e.g. the synth at 0x02, docs/sound.md) are dropped silently.
 
 ### Example
 

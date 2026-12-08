@@ -38,7 +38,7 @@ English supplement: one-time copy, no ongoing sync in either direction. Fixes fo
 | LCD | 320x240 RGB565、SPI2、書き込み 40MHz | パネルは ST7789 または ILI9341。TE（tearing effect）ピンはつながっていない |
 | タッチ | XPT2046、ソフトウェア SPI | シングルタッチのみ |
 | ボタン | BOOT (GPIO0) のみ | 追加のボタンは [Input](#input) を参照 |
-| 音 | GPIO26 からアンプ経由でスピーカー | GPIO26 は内蔵 DAC の出力ピンでもある |
+| 音 | GPIO26 からアンプ経由でスピーカー | 使わない。音は外付けのシンセで鳴らす（[Audio](#audio)） |
 | SD | SPI3（LCD とは別のバス） | 任意 |
 
 ### LCD Transfer Limit
@@ -200,11 +200,15 @@ GPIO21 は P3 に出ていますが、LCD のバックライトに使ってい�
 
 ## Audio
 
-- 最初は esp32_project の `cyd_speaker` をそのまま使う（LEDC PWM の矩形波で、同時に 1 音）
-- エンジン側に効果音のシーケンサー（`ge_audio`）を作り、効果音を ID で鳴らせるようにする。同時に鳴らせるのは 1 音なので、優先度の高い音が割り込む方式にする
-- BGM と効果音を同時に鳴らしたくなったら、GPIO26 の内蔵 DAC を連続出力（I2S 経由）で使い、8bit の多チャンネルミキサー（矩形波、三角波、ノイズ、短いサンプル）に置き換える。これは M3 で判断する
+詳細は [sound.md](sound.md) です。
 
-English supplement: start with the single-voice LEDC speaker; a DAC-based mixer is a later, separate step.
+- 外付けの自作シンセ（マイコン、同時に 8 音）に MIDI のメッセージを送って鳴らす。CYD の基板のスピーカー（GPIO26）は使わない
+- 線は UART パッドの TX（GPIO27）を共有する。シンセは JVS 風のパケットのアドレス 0x02 だけを受け、送り返さない
+- ゲームは update の中で `ge_audio` を呼び、エンジンが tick の終わりにまとめて送る（画面と同期）。UART に書くのは入力タスクだけで、パッドへの問い合わせの周期（4 ms）ごとに 1 パケットを送る
+- 効果音は ID で鳴らし、BGM はビルドのときに SMF から tick 単位のイベント表に変換する
+- 以前の案（LEDC の 1 音、後で DAC のミキサー）はやめた（理由は [sound.md](sound.md#why-not-the-cyd-speaker)）
+
+English supplement: sound is a self-made 8-voice MIDI synth on the shared UART pad TX line (node 0x02), flushed once per tick. The LEDC speaker and DAC mixer plans are dropped.
 
 ## Assets
 
@@ -250,9 +254,8 @@ cyd_game_engine/
       ge_port_cyd/      ge_core の ge_platform_t を CYD で実装したもの
       xpt2046_softspi/  タッチの読み取り
       cyd_buttons_i2c/  I2C エキスパンダーの外付けボタン（PCF8574、TCA9555、MCP23017）
-      cyd_pad_uart/     UART パッドの CYD 側（入力タスク、M2b）
+      cyd_pad_uart/     UART パッドの CYD 側（入力タスク、M2b）。シンセへの音の送信も持つ（予定、M3）
       pad_proto/        UART パッドのパケット処理。純粋な C で、STM32 のファームと共有する（M2b）
-      cyd_speaker/      LEDC の矩形波
       cyd_status_led/   RGB LED
       lovyangfx_wrapper/
     engine/        ゲームエンジン本体（ge_ で始まる）
@@ -260,7 +263,7 @@ cyd_game_engine/
       ge_gfx/      レイヤー、帯合成、dirty 管理（ハードウェアに依存しない）
       ge_font/     TEXT レイヤー用の内蔵ビットマップフォント
       ge_touch_cal/ タッチの生の値から画面座標への変換と、補正の画面（シーン）。補正の計算は touch_calibration_logic
-      ge_audio/    効果音のシーケンサー
+      ge_audio/    MIDI の送信、効果音と BGM のシーケンサー（sound.md）
       ge_assets/   アセットの形式の定義と読み出し
     bench/
       m0_strip_bench/   M0 のベンチマーク（menuconfig で選んで起動する）
@@ -290,7 +293,6 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 | --- | --- |
 | `components/support/lovyangfx_wrapper/` | そのままコピー |
 | `components/platform/xpt2046_softspi/` | ほぼそのままコピー（依存は GPIO と ROM だけ）。違いは Kconfig `CYD_TOUCH_OFFSET_ROTATION` の既定値が 4 であること |
-| `components/platform/cyd_speaker/` | そのままコピー。`app_diagnostics` への依存は外す |
 | `components/platform/cyd_status_led/` | そのままコピー。`app_diagnostics` への依存は外す |
 | `components/platform/cyd_display/cyd_display.cpp` の `LGFX_CYD` クラス | 約 60 行だけ取り出して `cyd_lcd` にする。DMA を有効にする |
 | `components/platform/cyd_display/Kconfig` | パネルの種類、ピン、offset、色順、反転の設定だけを残す |
@@ -312,9 +314,9 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 | BG タイルマップ x2 | 16KB | 64x64 タイル x 2 byte x 2 面。大きいマップは flash に置き、表示範囲だけ RAM に持つ |
 | パレット | 1KB | 16 色 x 16 本 x 2 byte |
 | テキストレイヤー | 2KB | 40x15 文字 + 属性 |
-| 音 | 2KB | ミキサーにすると DMA バッファでさらに数 KB 増える |
-| タスクのスタック | 20KB | ゲーム 12KB、入力 4KB、音 4KB |
-| 合計 | 約 62KB | 残りの約 200KB をゲームの状態に使える見込み |
+| 音 | 2KB | 送信キュー 1KB と tick のバッファ、シーケンサーの状態 |
+| タスクのスタック | 16KB | ゲーム 12KB、入力 4KB（音の送信も入力タスクが行う） |
+| 合計 | 約 58KB | 残りの約 200KB をゲームの状態に使える見込み |
 
 ## Milestones
 
@@ -324,7 +326,7 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 | M1 | `ge_gfx`（BG、スプライト、テキスト）、`ge_core`、シミュレーター | シミュレーターと実機で同じデモが動く。host テストで合成結果を確かめる。詳細は [ge_gfx.md](ge_gfx.md)、[ge_core.md](ge_core.md)、[sim.md](sim.md) |
 | M2 | `ge_input`（タッチパッド、BOOT、I2C エキスパンダー、タッチ補正） | 実機で外付けボタンを読める。コードは完了（2026-12-07）、実機の確認はこれから。手順は [ge_input.md](ge_input.md#device-checklist)。I2C エキスパンダーの実機確認は M2b の後に回す |
 | M2b | UART パッド（`pad_proto`、`cyd_pad_uart`、STM32C011 のファーム） | 実機で UART パッドのボタンを読める。CYD 側（`pad_proto`、`cyd_pad_uart`）と STM32 のファーム（`controller/stm32c011/App/pad_app.c`）のコードは完了（2026-12-08）、実機の確認はこれから。手順は [uart_pad.md](uart_pad.md#device-checklist) |
-| M3 | `ge_audio` | 効果音を鳴らせる。BGM の方式を決める |
+| M3 | `ge_audio`、シンセへの MIDI の送信 | 外付けのシンセで効果音と BGM を鳴らせる。手順は [sound.md](sound.md#device-checklist) |
 | M4 | サンプルゲーム | 固定画面シューター、横スクロール、RPG の会話デモがそれぞれ動く |
 
 ## Open Questions
@@ -334,5 +336,6 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 - flash を QIO や 80MHz にできるか（rodata の読み出し速度に効く）
 - I2C エキスパンダーのどの型番を使うか。I2C は近距離用（本体の近くのボタン）になったので、優先度は下げる。手に入りやすい MCP23017 が有力（M2 では PCF8574、TCA9555、MCP23017 を選べる）
 - STM32C011F4P6 のピン割り当ては、ユーザーが作った `controller/stm32c011/stm32c011.ioc` で決まった（USART1 は PC14 TX、PB7 RX。ボタンは PA0..PA8、PA11、PA12、PB6。PC15 は状態 LED）。残るのは PA14-BOOT0 の起動条件の確認（[uart_pad.md](uart_pad.md#stm32c011f4p6)）
-- BGM を鳴らすか。鳴らすなら DAC のミキサーを作るか
+- 自作シンセのハードウェアとファーム（マイコンの選定、音源の方式、音色、ボイススチール）。CYD から見える約束は [sound.md](sound.md#synth-requirements) で決めた
+- 音の時刻の粒度（tick 単位）で BGM が足りるか。足りなければ tick の中の時刻付きのコマンド（`72`）を足す（[sound.md](sound.md#latency-and-granularity)）
 - 日本語フォントに何を使うか（ライセンスと文字数）
