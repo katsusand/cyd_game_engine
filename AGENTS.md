@@ -5,7 +5,7 @@ This file is for AI assistants; it is kept terse on purpose. Human docs: README.
 ## Status
 - M1 (engine core + simulator) done; first device runs 2026-12-07 on one ST7789 unit: 40 MHz + DMA = 30 fps, 80 MHz + DMA = 59.2 fps at 60 Hz, 78 min soak OK. See docs/m0_benchmark.md Results. M2 (input: touch pad, touch calibration, BOOT, I2C expander) done in code 2026-12-07; device run pending (docs/ge_input.md checklist). Design: docs/design.md, milestones M0..M4.
 - M2b (UART pad: STM32C011, JVS-like protocol over 3.3 V UART, CYD GPIO27/22) designed in docs/uart_pad.md. CYD side (pad_proto, cyd_pad_uart, Kconfig CYD_PAD_UART_ENABLED default n) and pad firmware (controller/stm32c011/App/pad_app.c) implemented 2026-12-08, device run pending; prioritized over the M2 I2C device run.
-- M3 sound designed in docs/sound.md, not implemented: self-made 8-voice MIDI synth (MCU) on the shared pad TX line (GPIO27) as receive-only node 0x10, MIDI bytes in JVS-like packets, flushed once per tick; one synth packet (<= 32 B) per 4 ms poll. CYD speaker (LEDC/DAC) dropped.
+- M3 sound designed in docs/sound.md, not implemented: self-made 8-voice MIDI synth (MCU) on the shared pad TX line (GPIO27) as receive-only node 0x10, MIDI bytes in JVS-like packets. Sound runs on the input task's 4 ms poll clock (sequencer in the input task, game sends commands once per tick); one synth packet (<= 32 B) right after each switch read. CYD speaker (LEDC/DAC) dropped.
 
 ## Scope
 - Sprite + tilemap 2D only. No polygons, 3D, affine. No Wi-Fi/settings/launcher stack.

@@ -21,7 +21,7 @@ CYD の外に自作のマイコンで 8 音の MIDI シンセを置き、CYD か
                                                                +--------------------+
 ```
 
-音は画面に付いてくるものなので、鳴らすタイミングはゲームの tick（フレーム）に合わせます。ゲームが update の中で鳴らした音は、tick の終わりにまとめて送ります。
+音の時間は、画面の tick ではなく、UART を持つ入力タスクの問い合わせの周期（既定 4 ms）で進めます。BGM と効果音のシーケンサーは入力タスクで動き、処理落ちでフレームが遅れても BGM のテンポは崩れません。ゲームは update の中で命令（曲を鳴らす、効果音など）を出し、エンジンが tick の終わりにまとめて入力タスクに渡します。
 
 決めたこと:
 
@@ -30,17 +30,17 @@ CYD の外に自作のマイコンで 8 音の MIDI シンセを置き、CYD か
 | 音源 | 外付けの自作シンセ（マイコン）。同時に 8 音 |
 | 線 | パッドと同じ UART1（115200 bps 8N1）の TX を共有する。シンセへの帰りの線はない |
 | 形式 | JVS 風のパケット（[uart_pad.md](uart_pad.md#packet-format)）。DST 0x10、中身は MIDI のバイト列 |
-| タイミング | tick と同期。遅れは最大で 1 tick と数 ms |
+| タイミング | 入力タスクの問い合わせの周期（4 ms）で進める。BGM のテンポはフレームと無関係。効果音は tick の終わりから最大 4 ms と送信の時間 |
 | シミュレーター | 音は鳴らさない。送るはずのバイト列をログに出し、`--export` でファイルに書く |
 | CYD のスピーカー | 使わない（GPIO26 と基板のアンプ） |
 
-English supplement: a self-made 8-voice MIDI synth (an MCU) listens on the same CYD UART1 TX line as the UART pad. The synth is node 0x10 in the JVS-like framing, receives only, and never transmits. Sound events from a tick are flushed at the end of that tick.
+English supplement: a self-made 8-voice MIDI synth (an MCU) listens on the same CYD UART1 TX line as the UART pad. The synth is node 0x10 in the JVS-like framing, receives only, and never transmits. Sound runs on the input task's 4 ms poll clock: the sequencer lives in the input task, and the game only sends commands, flushed once per tick.
 
 ### Why Not The CYD Speaker
 
 - CYD の基板のスピーカー（GPIO26、内蔵 DAC の出力ピンでもある）で多チャンネルを鳴らすには、DAC を I2S 経由で連続出力し、ミキサーを ESP32 で回すことになる。core 0 の時間と DMA のバッファを取られ、音質も 8bit になる
 - 外付けの I2S DAC は、空いているピンが足りない
-- 外のシンセなら、ESP32 の仕事は 1 tick に数十 byte を送るだけで、音質と音色はシンセ側で自由に決められる
+- 外のシンセなら、ESP32 の仕事は 4 ms ごとに数十 byte 以下を送るだけで、音質と音色はシンセ側で自由に決められる
 
 以前の案（LEDC の 1 音、後で DAC のミキサー）はやめます。必要になれば戻せるように、この節に理由を残します。
 
@@ -101,7 +101,6 @@ E0 10 05 70 90 3C 64 B5
 | `70 midi...` | MIDI | MIDI のバイト列（1〜31 byte）。メッセージをパケットの境目で分けない |
 | `71` | 初期化 | 全部の音を止め、シンセの状態（音色、音量、ピッチベンド、ランニングステータス）を起動時に戻す |
 
-- `72` は将来のために空けておく（tick の中の時刻を付けた MIDI。[Timing](#timing) の粒度が足りなくなったとき）
 - 知らないコマンドのパケットは、まるごと捨てる（応答はしない）
 - ランニングステータスは、1 つのパケットの中でだけ使える。シンセはパケットの始まりでランニングステータスを消す（パケットを取りこぼしても、次のパケットが正しく読めるように）。CYD は使わなくてもよい
 
@@ -122,20 +121,35 @@ E0 10 05 70 90 3C 64 B5
 
 ## Timing
 
-### From Game To Wire
+### Time Axis
+
+音の時間は、画面の tick ではなく、**入力タスクの問い合わせの周期**（既定 4 ms、`CYD_PAD_UART_POLL_MS`）で進めます。UART を持つ入力タスクが、周期ごとにパッドへの問い合わせと音の送信を 1 回ずつ行います。
+
+- BGM と効果音のシーケンサー（`ge_audio_player`）は入力タスクの中で動き、周期ごとに経過時間（ms）だけ進む。処理落ちでフレームが遅れても、BGM のテンポは崩れない
+- 音を鳴らす時刻の粒度は 1 周期（4 ms）。tick の中の時刻を付けたコマンドは要らない
+- ゲームは update の中で `ge_audio` を呼んで、命令（曲を鳴らす、止める、効果音、音量など）をためる。tick の終わりに、エンジンがその tick の命令をまとめて port に渡す（`ge_platform_t` の `sound_write`）。CYD では入力タスクとの共有のキューに入れるだけで、ゲームのタスクは待たない
+- 効果音は、ゲームの出来事（画面）に付いて鳴るので、命令は tick ごとに届く。鳴り始めは次の周期で、遅れは最大 1 周期（4 ms）。効果音も短いシーケンス（複数の音、音程の変化）にでき、その中の時刻は周期で進む
+
+English supplement: sound runs on the input task's poll clock, not on the frame tick. The game queues commands (play BGM, stop, play SE, volume) during update; the engine flushes them once per tick. The input task drains them and steps the sequencer by the poll period, so BGM tempo does not depend on the frame rate and timing resolution is one poll period (4 ms by default).
+
+### Poll Cycle
 
 ```text
-core 1: game task                          core 0: input task (cyd_pad_uart)
-  tick N: update()                           every 4 ms:
-    ge_audio_note_on() ... -> tick buffer      send switch read (7 B) to 0x01
-  end of tick N:                               send one 0x10 packet (<= 32 B) if queued
-    port sound_write(bytes) -> queue           wait for the pad reply on RX
+core 1: game task                     core 0: input task (cyd_pad_uart), every 4 ms
+  tick N: update()                      1. take queued commands -> ge_audio_player
+    ge_audio_play_se() ...              2. step the player by 4 ms -> MIDI bytes
+  end of tick N:                        3. TX: switch read to 0x01 (7 B)
+    sound_write(commands) -> queue      4. TX: one packet to 0x10 (<= 32 B)  | RX: pad reply
+                                        5. wait for the pad reply (timeout 3 ms)
 ```
 
-- ゲームは update の中で `ge_audio` を呼ぶ。`ge_audio` はその tick の MIDI のバイト列をためる
-- tick の終わりに、エンジンがその tick の分をまとめて 1 回 port に渡す（`ge_platform_t` の `sound_write`）。CYD では、入力タスクとの共有のキューに入れるだけで、ゲームのタスクは待たない
-- UART に書くのは入力タスクだけです（パケットの途中に別の送信が割り込まないように）。入力タスクは、4 ms の周期ごとに、スイッチ読み出しの要求の直後に、音のパケットを 1 つ送る
-- TX と RX は別の線なので、音のパケットを送っている間にパッドの応答が来てもぶつからない
+TX と RX は別の線なので、音のパケットを送っている間にパッドの応答を受けられます。問い合わせの要求を先に出し、パッドが応答を返している間に TX で音を送るので、1 周期の中で両方の向きが同時に働きます。
+
+```text
+time (ms)   0         1         2         3         4
+TX          |req 0.61|---- synth packet <= 2.8 ----|   (idle)
+RX                  |reply 0.78|                       (idle)
+```
 
 1 周期の TX（115200 bps、1 byte ≈ 87 µs）:
 
@@ -145,50 +159,61 @@ core 1: game task                          core 0: input task (cyd_pad_uart)
 | 音のパケット（エスケープした後で最大） | 32 | 約 2.8 ms |
 | 合計 | 39 | 約 3.4 ms（4 ms に収まる） |
 
-- 音のパケットは、エスケープした後の大きさで 32 byte 以下にする（CYD がパケットを作るときに、メッセージを足して超えるなら、次のパケットに回す）。ヘッダーと SUM の 5 byte を除くと、MIDI は 1 パケットに 27 byte まで入る
-- 容量は、MIDI で約 6.7 KB/s（標準の MIDI の 31250 bps = 3.1 KB/s の 2 倍強）。60 Hz なら 1 tick に約 110 byte、Note On で約 36 個。8 音のシンセには十分です
-- パッドを無効にしても（音だけを使う）、入力タスクは同じ周期で音のパケットだけを送る
-- パッドが未接続の間の初期化のやり直し（[uart_pad.md](uart_pad.md#disconnect-and-reconnect)）でも、音を止めない。応答を待つ間（`F1` で最大 20 ms など）も 4 ms ごとに音のパケットを送れるように、やり直しを周期ごとの 1 手順に分けるか、待ちの間に送る（M3 で `cyd_pad_uart` を直す）
+- パッドは、応答を送っている間も RX の割り込みで受け続けるので、音のパケットと重なっても取りこぼさない（`controller/stm32c011/App/pad_app.c`。送信はメインループ、受信は割り込み）
+- 39 byte は UART のハードウェアの送信 FIFO（128 byte）に収まるので、送信のバッファがなくても `uart_write_bytes()` はすぐに戻る（[uart_pad.md](uart_pad.md#input-task)）。その後は応答を待つだけで、送信は FIFO が勝手に進める
+- 応答の待ち（タイムアウト 3 ms）は、音のパケットを送り終える前に終わることがある。次の周期の要求は、前の周期の送信が終わってから FIFO に入るので、パケットが混ざることはない
+- 音のパケットは、エスケープした後の大きさで 32 byte 以下にする。ヘッダーと SUM の 5 byte を除くと、MIDI は 1 パケットに 27 byte まで入る
+- 容量は、MIDI で約 6.7 KB/s（標準の MIDI の 31250 bps = 3.1 KB/s の 2 倍強）。1 周期に Note On で 9 個。8 音のシンセには十分です
+- パッドを無効にしても（音だけを使う）、入力タスクは同じ周期で 1 から 4 だけを行う
+- パッドが未接続の間の初期化のやり直し（[uart_pad.md](uart_pad.md#disconnect-and-reconnect)）でも、音を止めない。応答を待つ間（`F1` で最大 20 ms など）も周期ごとに音を進めて送れるように、やり直しを周期ごとの 1 手順に分ける（M3 で `cyd_pad_uart` を直す）
 
-### Latency And Granularity
+English supplement: each poll cycle sends the 7-byte switch read first, then at most one 32-byte synth packet while the pad's reply comes back on RX, so TX and RX overlap. 39 bytes fit the 128-byte hardware TX FIFO, so the write returns at once and the task only waits for the reply.
 
-- tick の終わりから送り始めるまで、最大 4 ms（周期）。1 tick の分が 1 パケットに入らなければ、残りは次の周期になる（1 パケットあたり 4 ms ずつ遅れる）
-- 音を鳴らす時刻の粒度は tick（30 Hz で 33 ms、60 Hz で 16.7 ms）です。効果音には十分です。BGM で細かい音符（例 BPM 150 の 32 分音符 = 50 ms）が揺れて聞こえるなら、60 Hz にするか、将来の `72`（tick の中の時刻付き）を使う
+### Packing And Overflow
 
-English supplement: one synth packet (at most 32 bytes after escaping) goes out right after each 4 ms switch read, so a poll cycle uses about 3.4 ms of TX. Effective MIDI bandwidth is about 6.7 KB/s. Timing granularity is one tick; command 72 is reserved for sub-tick timestamps if that proves too coarse.
+1 周期に送れる MIDI は 27 byte です。和音の頭などで入りきらない分は、次の周期に回します（4 ms ずつ遅れる）。
 
-### Queue Overflow
-
-- CYD の送信キューは 1 KB 程度（MIDI のメッセージ単位）
-- キューが残り少なく（例 128 byte 未満）なったら、新しい Note On と Program Change を捨てて数える。Note Off と Control Change は残りを使って入れる（音が鳴りっぱなしにならないように）
-- それでも入らないときは捨てて数える。数はデモの統計のログに出す（`sound drop`）
+- パケットに詰める順: `71`（初期化）、Note Off と Control Change、Program Change、Note On。止める音が遅れて鳴りっぱなしにならないように、止める方を先にする
+- 送れていない MIDI が多くなったら（例 64 byte を超えたら、約 10 ms 分）、新しい Note On を捨てて数える。Note Off と CC は捨てない
+- ゲームから入力タスクへの命令のキューは 256 byte 程度。入らない命令は捨てて数える
+- 捨てた数はデモの統計のログに出す（`sound drop`）
 - 起動したとき、シーンを切り替えたとき（任意）、ゲームが望むときに `71` を送り、シンセを止まった状態に戻す
+
+### Latency
+
+| 経路 | 遅れ |
+| --- | --- |
+| 効果音（ゲームの出来事から） | tick の終わりまで + 最大 1 周期（4 ms）+ 送信（最大 2.8 ms） |
+| BGM | テンポはフレームと無関係。音符の時刻の揺れは最大 1 周期（4 ms）。和音が 27 byte を超えると、残りは 4 ms ずつ遅れる |
 
 ## Engine API
 
-`components/engine/ge_audio/` に置きます。純粋な C で、ESP-IDF のヘッダーを使いません（host テストとシミュレーターで動かすため）。名前と形は実装のときに決めます。案:
+`components/engine/ge_audio/` に置きます。純粋な C で、ESP-IDF のヘッダーを使いません（host テストとシミュレーターで動かすため）。ゲームのタスクで使う側（`ge_audio`）と、入力タスクで動く側（`ge_audio_player`）に分けます。2 つの間は命令のバイト列だけでつながり、状態を共有しません。名前と形は実装のときに決めます。案:
 
 ```c
-/* low level: appends MIDI bytes to the current tick */
-void ge_audio_note_on(ge_audio_t *a, uint8_t ch, uint8_t note, uint8_t vel);
-void ge_audio_note_off(ge_audio_t *a, uint8_t ch, uint8_t note);
-void ge_audio_program(ge_audio_t *a, uint8_t ch, uint8_t program);
-void ge_audio_cc(ge_audio_t *a, uint8_t ch, uint8_t cc, uint8_t value);
-void ge_audio_pitch_bend(ge_audio_t *a, uint8_t ch, int16_t bend);
-void ge_audio_reset(ge_audio_t *a); /* sends command 71 */
-
-/* sequencer: advanced once per tick by the engine */
+/* game side (core 1): records commands for the current tick */
+void ge_audio_play_bgm(ge_audio_t *a, uint16_t bgm_id, bool loop);
+void ge_audio_stop_bgm(ge_audio_t *a);
+void ge_audio_pause_bgm(ge_audio_t *a, bool paused);
 void ge_audio_play_se(ge_audio_t *a, uint16_t se_id);
-void ge_audio_play_bgm(ge_audio_t *a, const ge_bgm_t *bgm, bool loop);
-void ge_audio_stop_bgm(ge_audio_t *a); /* note-offs for the BGM channels */
+void ge_audio_volume(ge_audio_t *a, uint8_t bgm, uint8_t se);
+void ge_audio_midi(ge_audio_t *a, const uint8_t *msg, size_t len); /* raw, sent as is */
+void ge_audio_reset(ge_audio_t *a);                                /* sends command 71 */
+
+/* player side (input task, or the simulator) */
+void   ge_audio_player_init(ge_audio_player_t *p, const ge_audio_bank_t *bank);
+void   ge_audio_player_command(ge_audio_player_t *p, const uint8_t *cmd, size_t len);
+size_t ge_audio_player_step(ge_audio_player_t *p, uint32_t elapsed_ms,
+                            uint8_t *midi, size_t cap); /* MIDI bytes for this step */
 ```
 
-- 効果音は ID で鳴らす。効果音と BGM はチャンネルを分ける（例 BGM は ch 1..8、効果音は ch 9..16）。どのチャンネルに何を割り当てるかはゲームごとに決める
-- BGM は、ビルドのときに `tools/asset_conv` で SMF（標準 MIDI ファイル）から tick 単位のイベント表に変換する（C の配列で rodata に置く）。tick の周期（30 Hz、60 Hz）は変換のときに指定する
-- シーケンサーは tick ごとに進み、その tick のイベントを送る。処理落ちで update を追いかける tick（`GE_MAX_TICKS_PER_FRAME`）でも、tick ごとに進む。捨てた tick（`dropped_ticks`）の分は、BGM を止めないように、イベントをまとめて送る（Note On を省き、Note Off と CC だけ送る、などは実装のときに決める）
-- `ge_platform_t` に `sound_write(ctx, bytes, len)` を足す（NULL なら音なし）。エンジンは tick の終わりに 1 回呼ぶ。中身は MIDI のバイト列（`71` は特別な値で表す。形は実装のときに決める）
+- `ge_platform_t` に `sound_write(ctx, commands, len)` を足す（NULL なら音なし）。エンジンは tick の終わりに 1 回呼ぶ
+- BGM と効果音のデータ（`ge_audio_bank_t`）は、ビルドのときに `tools/asset_conv` で SMF（標準 MIDI ファイル）から変換する（C の配列で rodata に置く）。時刻は ms 単位の差分で持つ。周期（`CYD_PAD_UART_POLL_MS`）を変えても作り直さなくてよいように、周期の単位にはしない
+- `ge_audio_player_step()` は、経過時間だけ進めて、その間に来たイベントの MIDI を返す。時刻の端数は次の step に持ち越す
+- BGM と効果音はチャンネルを分ける（例 BGM は ch 1..8、効果音は ch 9..16）。どのチャンネルに何を割り当てるかはゲームごとに決める。効果音を同じ ID で続けて鳴らしたときは、前のものを止めてから鳴らす
+- BGM を止める、一時停止するときは、BGM のチャンネルの鳴っている音に Note Off を送る（プレイヤーが鳴らしている音を覚えている）
 
-English supplement: ge_audio is pure C. Game code calls it during update; the engine flushes each tick's bytes through an optional ge_platform_t.sound_write callback. BGM comes from SMF converted at build time into per-tick event tables.
+English supplement: ge_audio (game task) only records commands and is flushed once per tick through ge_platform_t.sound_write. ge_audio_player (input task on the device, main loop in the simulator) owns all sequencer state and is stepped by elapsed milliseconds. BGM and SE data are converted from SMF at build time with millisecond delta times.
 
 ## Kconfig
 
@@ -199,18 +224,19 @@ UART1 と入力タスクの持ち主は `cyd_pad_uart` のままにし、その�
 | `CYD_PAD_UART_ENABLED` | n | UART1 と入力タスクを使う（パッドと音の共通の線） |
 | `CYD_PAD_UART_PAD` | y | パッドに問い合わせる |
 | `CYD_PAD_UART_SOUND` | n | シンセに音を送る |
-| `CYD_PAD_UART_SOUND_QUEUE` | 1024 | 音の送信キューの byte 数 |
+| `CYD_PAD_UART_SOUND_QUEUE` | 256 | ゲームから入力タスクへの命令のキューの byte 数 |
 
 - 音も GPIO27 を使うので、I2C ボタンとは同時に使えません（パッドと同じ）
 
 ## Simulator
 
 - 音は鳴らさない。`sound_write` に来たバイト列をログに出す（`--verbose` などで切り替える。形は実装のときに決める）
-- `--export DIR` では、フレームの PNG と一緒に、tick ごとの MIDI のバイト列をテキストで書く（例 `DIR/sound.txt`）。`diff -r` で音の回帰も比べられる
+- シミュレーターでも `ge_audio_player` を動かす。実時間ではなく仮想時間で進める: 1 フレームごとに、フレームの時間（60 Hz なら 16.67 ms）を周期（4 ms）の step に分けて進め、端数は次のフレームに持ち越す。これで書き出しが毎回同じになる
+- `--export DIR` では、フレームの PNG と一緒に、step ごとの MIDI のバイト列を時刻（ms）付きのテキストで書く（例 `DIR/sound.txt`）。`diff -r` で音の回帰も比べられる
 
   ```text
-  tick 12: 90 3C 64
-  tick 20: 80 3C 00 C1 05
+  t 48: 90 3C 64
+  t 300: 80 3C 00 C1 05
   ```
 
 - 後で鳴らしたくなったら、シンセと同じ音源を純粋な C で書いて SDL のオーディオで鳴らす（シンセのファームと共有できる）。今は作らない
@@ -226,18 +252,19 @@ UART1 と入力タスクの持ち主は `cyd_pad_uart` のままにし、その�
 - `70` の中身を [MIDI Messages](#midi-messages) として解釈する。ランニングステータスはパケットの中だけ
 - `71` で全部の音を止め、状態を起動時に戻す
 - 同時に 8 音。足りないときに止める音はシンセが決める
-- 1 tick 分のパケットが 4 ms おきに続けて来ても、取りこぼさない（1 byte ずつ割り込みか DMA で受ける）
+- パケットが 4 ms おきに続けて来ても、取りこぼさない（1 byte ずつ割り込みか DMA で受ける）
+- 届いたらすぐに鳴らす。時刻の管理は CYD 側で行う
 
 ## Code Layout
 
 | 場所 | 内容 |
 | --- | --- |
-| `components/engine/ge_audio/` | 低レベルの API、効果音と BGM のシーケンサー（予定、M3） |
+| `components/engine/ge_audio/` | ゲーム側の命令（`ge_audio`）と、BGM と効果音のシーケンサー（`ge_audio_player`）（予定、M3） |
 | `components/platform/pad_proto/` | シンセあてのパケットを作る関数とアドレス 0x10 を足す（予定、M3） |
-| `components/platform/cyd_pad_uart/` | 音の送信キューと、問い合わせの周期での送信（予定、M3） |
-| `tools/asset_conv/` | SMF から BGM のイベント表への変換（予定、M3） |
-| `tools/sim/` | `sound_write` のログと `--export` の `sound.txt`（予定、M3） |
-| `test/host/` | `ge_audio` のバイト列、シーケンサー、キューのあふれ方、シンセあてのパケット（予定、M3） |
+| `components/platform/cyd_pad_uart/` | 命令のキュー、問い合わせの周期で `ge_audio_player` を進めて送る（予定、M3） |
+| `tools/asset_conv/` | SMF から BGM と効果音のイベント表（ms 単位）への変換（予定、M3） |
+| `tools/sim/` | 仮想時間で `ge_audio_player` を進め、ログと `--export` の `sound.txt` に書く（予定、M3） |
+| `test/host/` | 命令のバイト列、シーケンサーの時刻、パケットへの詰め方とあふれ方、シンセあてのパケット（予定、M3） |
 
 ## Device Checklist
 
@@ -249,6 +276,7 @@ UART1 と入力タスクの持ち主は `cyd_pad_uart` のままにし、その�
 - [ ] パッドを抜いている間（CYD が 1 秒ごとにリセットをブロードキャストする）も、音が途切れない
 - [ ] パッドを抜き差ししても、シンセに雑音や鳴りっぱなしの音が出ない
 - [ ] 8 音を超えて鳴らしても、鳴りっぱなしの音が残らない
-- [ ] 処理落ちの場面で、BGM のテンポが大きく崩れない、音が鳴りっぱなしにならない
+- [ ] 処理落ちの場面でも、BGM のテンポが変わらない、音が鳴りっぱなしにならない
+- [ ] `CYD_PAD_UART_POLL_MS` を変えても、BGM のテンポが変わらない
 - [ ] `sound drop` の数が、ふつうの場面では 0 のまま
 - [ ] I2C ボタンを有効にしていないことを確かめてから試す（同じピンのため）

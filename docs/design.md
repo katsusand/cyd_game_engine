@@ -204,11 +204,12 @@ GPIO21 は P3 に出ていますが、LCD のバックライトに使ってい�
 
 - 外付けの自作シンセ（マイコン、同時に 8 音）に MIDI のメッセージを送って鳴らす。CYD の基板のスピーカー（GPIO26）は使わない
 - 線は UART パッドの TX（GPIO27）を共有する。シンセは JVS 風のパケットのアドレス 0x10 だけを受け、送り返さない
-- ゲームは update の中で `ge_audio` を呼び、エンジンが tick の終わりにまとめて送る（画面と同期）。UART に書くのは入力タスクだけで、パッドへの問い合わせの周期（4 ms）ごとに 1 パケットを送る
-- 効果音は ID で鳴らし、BGM はビルドのときに SMF から tick 単位のイベント表に変換する
+- 音の時間は、画面の tick ではなく入力タスクの問い合わせの周期（4 ms）で進める。BGM と効果音のシーケンサーは入力タスクで動くので、処理落ちしても BGM のテンポは崩れない
+- ゲームは update の中で `ge_audio` に命令（曲、効果音、音量）を出し、エンジンが tick の終わりにまとめて入力タスクに渡す。UART に書くのは入力タスクだけで、周期ごとにパッドへの問い合わせと 1 つの音のパケットを送る（パッドの応答を受ける間に TX で音を送る）
+- 効果音は ID で鳴らし、BGM と効果音はビルドのときに SMF から ms 単位のイベント表に変換する
 - 以前の案（LEDC の 1 音、後で DAC のミキサー）はやめた（理由は [sound.md](sound.md#why-not-the-cyd-speaker)）
 
-English supplement: sound is a self-made 8-voice MIDI synth on the shared UART pad TX line (node 0x10), flushed once per tick. The LEDC speaker and DAC mixer plans are dropped.
+English supplement: sound is a self-made 8-voice MIDI synth on the shared UART pad TX line (node 0x10). The sequencer runs in the input task on the 4 ms poll clock; the game sends commands once per tick. The LEDC speaker and DAC mixer plans are dropped.
 
 ## Assets
 
@@ -314,7 +315,7 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 | BG タイルマップ x2 | 16KB | 64x64 タイル x 2 byte x 2 面。大きいマップは flash に置き、表示範囲だけ RAM に持つ |
 | パレット | 1KB | 16 色 x 16 本 x 2 byte |
 | テキストレイヤー | 2KB | 40x15 文字 + 属性 |
-| 音 | 2KB | 送信キュー 1KB と tick のバッファ、シーケンサーの状態 |
+| 音 | 2KB | 命令のキュー 256B と tick のバッファ、送れていない MIDI、シーケンサーの状態 |
 | タスクのスタック | 16KB | ゲーム 12KB、入力 4KB（音の送信も入力タスクが行う） |
 | 合計 | 約 58KB | 残りの約 200KB をゲームの状態に使える見込み |
 
@@ -337,5 +338,4 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 - I2C エキスパンダーのどの型番を使うか。I2C は近距離用（本体の近くのボタン）になったので、優先度は下げる。手に入りやすい MCP23017 が有力（M2 では PCF8574、TCA9555、MCP23017 を選べる）
 - STM32C011F4P6 のピン割り当ては、ユーザーが作った `controller/stm32c011/stm32c011.ioc` で決まった（USART1 は PC14 TX、PB7 RX。ボタンは PA0..PA8、PA11、PA12、PB6。PC15 は状態 LED）。残るのは PA14-BOOT0 の起動条件の確認（[uart_pad.md](uart_pad.md#stm32c011f4p6)）
 - 自作シンセのハードウェアとファーム（マイコンの選定、音源の方式、音色、ボイススチール）。CYD から見える約束は [sound.md](sound.md#synth-requirements) で決めた
-- 音の時刻の粒度（tick 単位）で BGM が足りるか。足りなければ tick の中の時刻付きのコマンド（`72`）を足す（[sound.md](sound.md#latency-and-granularity)）
 - 日本語フォントに何を使うか（ライセンスと文字数）
