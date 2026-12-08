@@ -4,7 +4,7 @@
 
 音の設計です。M3 で作ります。**この文書の内容はまだ実装していません**（エンジンの `ge_audio`、CYD 側の送信、シンセのファームは、これから作ります）。
 
-CYD の外に自作のマイコンで 8 音の MIDI シンセを置き、CYD から UART で MIDI のメッセージを送って鳴らします。CYD の空きピンは CN1 の GPIO27 と GPIO22 だけで、UART パッド（[uart_pad.md](uart_pad.md)）が使っています。そこで **CYD の TX（GPIO27）1 本を、パッドとシンセの両方の RX に分けてつなぎ**、パッドの JVS 風のパケットに、シンセあて（アドレス 0x02）のパケットを混ぜて送ります。シンセは受けるだけで、何も送り返しません。
+CYD の外に自作のマイコンで 8 音の MIDI シンセを置き、CYD から UART で MIDI のメッセージを送って鳴らします。CYD の空きピンは CN1 の GPIO27 と GPIO22 だけで、UART パッド（[uart_pad.md](uart_pad.md)）が使っています。そこで **CYD の TX（GPIO27）1 本を、パッドとシンセの両方の RX に分けてつなぎ**、パッドの JVS 風のパケットに、シンセあて（アドレス 0x10）のパケットを混ぜて送ります。シンセは受けるだけで、何も送り返しません。
 
 ```text
   CYD (ESP32)                                                   UART pad (STM32C011)
@@ -15,7 +15,7 @@ CYD の外に自作のマイコンで 8 音の MIDI シンセを置き、CYD か
  +--------------------+          |    |                        +--------------------+
                                  |    |                         self-made synth (MCU)
                                  |    |                        +--------------------+
-                                 +----|----------------------->| RX  (DST 0x02)     |
+                                 +----|----------------------->| RX  (DST 0x10)     |
                                       +----------------------->| GND                |
                                                                | own power, amp, SP |
                                                                +--------------------+
@@ -29,12 +29,12 @@ CYD の外に自作のマイコンで 8 音の MIDI シンセを置き、CYD か
 | --- | --- |
 | 音源 | 外付けの自作シンセ（マイコン）。同時に 8 音 |
 | 線 | パッドと同じ UART1（115200 bps 8N1）の TX を共有する。シンセへの帰りの線はない |
-| 形式 | JVS 風のパケット（[uart_pad.md](uart_pad.md#packet-format)）。DST 0x02、中身は MIDI のバイト列 |
+| 形式 | JVS 風のパケット（[uart_pad.md](uart_pad.md#packet-format)）。DST 0x10、中身は MIDI のバイト列 |
 | タイミング | tick と同期。遅れは最大で 1 tick と数 ms |
 | シミュレーター | 音は鳴らさない。送るはずのバイト列をログに出し、`--export` でファイルに書く |
 | CYD のスピーカー | 使わない（GPIO26 と基板のアンプ） |
 
-English supplement: a self-made 8-voice MIDI synth (an MCU) listens on the same CYD UART1 TX line as the UART pad. The synth is node 0x02 in the JVS-like framing, receives only, and never transmits. Sound events from a tick are flushed at the end of that tick.
+English supplement: a self-made 8-voice MIDI synth (an MCU) listens on the same CYD UART1 TX line as the UART pad. The synth is node 0x10 in the JVS-like framing, receives only, and never transmits. Sound events from a tick are flushed at the end of that tick.
 
 ### Why Not The CYD Speaker
 
@@ -61,34 +61,36 @@ English supplement: the TX line fans out after the 100 Ω series resistor to two
 パケットの形、エスケープ、LEN、SUM は UART パッドと同じです（[uart_pad.md](uart_pad.md#packet-format)）。
 
 ```text
-E0 | 02 | LEN | CMD | ... | SUM
+E0 | 10 | LEN | CMD | ... | SUM
 ```
 
 | アドレス | 相手 |
 | --- | --- |
 | 0x00 | ホスト（CYD） |
 | 0x01 | パッド |
-| 0x02 | シンセ |
+| 0x10 | シンセ |
 | 0xFF | ブロードキャスト。**シンセは受けない** |
 
-- シンセは DST が 0x02 のパケットだけを受け、ほかは捨てる。ブロードキャストを受けないのは、パッドが未接続の間、CYD が約 1 秒ごとにリセット（`F0 D9`）をブロードキャストで送るためです（[uart_pad.md](uart_pad.md#disconnect-and-reconnect)）。これで音が切れないようにします
+アドレスの範囲の決まり（返事ができる機器は 0x01〜0x0F、受けるだけの機器は種類ごとに 0x10〜0x1F）は [uart_pad.md](uart_pad.md#address-map) にあります。
+
+- シンセは DST が 0x10 のパケットだけを受け、ほかは捨てる。ブロードキャストを受けないのは、パッドが未接続の間、CYD が約 1 秒ごとにリセット（`F0 D9`）をブロードキャストで送るためです（[uart_pad.md](uart_pad.md#disconnect-and-reconnect)）。これで音が切れないようにします
 - パッドは DST が 0x01 と 0xFF のパケットだけを受ける（`pad_proto_pad_accepts()`）ので、シンセあてのパケットは無視します。パッドのファームは、自分あてでないパケットの受信エラー（SUM、あふれ）にも応答しない（STATUS `03`、`04` を返すと、CYD の RX に頼んでいない応答が来るため。[uart_pad.md](uart_pad.md#response)、`controller/stm32c011/App/pad_app.c`）
 - 1 つのパケットの DATA（CMD を含む）は 32 byte 以下にする（`PAD_PROTO_MAX_DATA`）。パッドの受信の状態機械があふれないように、シンセあてでもこの大きさを守ります
 - MIDI の `E0`（Pitch Bend）と `D0`（Channel Pressure）は、パケットの中ではエスケープされて `D0 DF`、`D0 CF` になる。シンセは元に戻してから MIDI として解釈する
 - シンセのファームは、パケットの解析に `pad_proto` の decoder（`pad_proto_decoder_feed()`）を使える
 
-English supplement: same framing as the pad. The synth accepts DST 0x02 only and ignores broadcast, because the host broadcasts F0 D9 about once a second while the pad is disconnected. DATA stays within PAD_PROTO_MAX_DATA (32) so the pad's decoder never overflows on synth packets.
+English supplement: same framing as the pad. The synth accepts DST 0x10 only and ignores broadcast, because the host broadcasts F0 D9 about once a second while the pad is disconnected. DATA stays within PAD_PROTO_MAX_DATA (32) so the pad's decoder never overflows on synth packets.
 
 ### Example
 
 ch 1 で C4（ノート 0x3C）をベロシティ 100 で鳴らす（`90 3C 64`）:
 
 ```text
-E0 02 05 70 90 3C 64 A7
+E0 10 05 70 90 3C 64 B5
 ```
 
 - LEN = 4（DATA: `70 90 3C 64`）+ 1 = 0x05
-- SUM = 0x02 + 0x05 + 0x70 + 0x90 + 0x3C + 0x64 = 0x1A7 → 0xA7
+- SUM = 0x10 + 0x05 + 0x70 + 0x90 + 0x3C + 0x64 = 0x1B5 → 0xB5
 
 ## Commands
 
@@ -126,7 +128,7 @@ E0 02 05 70 90 3C 64 A7
 core 1: game task                          core 0: input task (cyd_pad_uart)
   tick N: update()                           every 4 ms:
     ge_audio_note_on() ... -> tick buffer      send switch read (7 B) to 0x01
-  end of tick N:                               send one 0x02 packet (<= 32 B) if queued
+  end of tick N:                               send one 0x10 packet (<= 32 B) if queued
     port sound_write(bytes) -> queue           wait for the pad reply on RX
 ```
 
@@ -218,7 +220,7 @@ UART1 と入力タスクの持ち主は `cyd_pad_uart` のままにし、その�
 自作のシンセのファームに求めることです。シンセのハードウェアとファームは、このリポジトリでは別の段階で決めます（[design.md](design.md#open-questions)）。
 
 - UART 115200 bps 8N1、3.3V の TTL で受ける。RX の内部プルアップを有効にする
-- [Packet](#packet) の形で受け、DST 0x02 だけを処理する。ブロードキャストは無視する
+- [Packet](#packet) の形で受け、DST 0x10 だけを処理する。ブロードキャストは無視する
 - SUM が合わないパケット、知らないコマンドは捨てる
 - `E0` を見たら、受けている途中のパケットを捨てて新しく始める（パッドと同じ）
 - `70` の中身を [MIDI Messages](#midi-messages) として解釈する。ランニングステータスはパケットの中だけ
@@ -231,7 +233,7 @@ UART1 と入力タスクの持ち主は `cyd_pad_uart` のままにし、その�
 | 場所 | 内容 |
 | --- | --- |
 | `components/engine/ge_audio/` | 低レベルの API、効果音と BGM のシーケンサー（予定、M3） |
-| `components/platform/pad_proto/` | シンセあてのパケットを作る関数とアドレス 0x02 を足す（予定、M3） |
+| `components/platform/pad_proto/` | シンセあてのパケットを作る関数とアドレス 0x10 を足す（予定、M3） |
 | `components/platform/cyd_pad_uart/` | 音の送信キューと、問い合わせの周期での送信（予定、M3） |
 | `tools/asset_conv/` | SMF から BGM のイベント表への変換（予定、M3） |
 | `tools/sim/` | `sound_write` のログと `--export` の `sound.txt`（予定、M3） |

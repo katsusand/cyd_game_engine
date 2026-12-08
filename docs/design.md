@@ -203,12 +203,12 @@ GPIO21 は P3 に出ていますが、LCD のバックライトに使ってい�
 詳細は [sound.md](sound.md) です。
 
 - 外付けの自作シンセ（マイコン、同時に 8 音）に MIDI のメッセージを送って鳴らす。CYD の基板のスピーカー（GPIO26）は使わない
-- 線は UART パッドの TX（GPIO27）を共有する。シンセは JVS 風のパケットのアドレス 0x02 だけを受け、送り返さない
+- 線は UART パッドの TX（GPIO27）を共有する。シンセは JVS 風のパケットのアドレス 0x10 だけを受け、送り返さない
 - ゲームは update の中で `ge_audio` を呼び、エンジンが tick の終わりにまとめて送る（画面と同期）。UART に書くのは入力タスクだけで、パッドへの問い合わせの周期（4 ms）ごとに 1 パケットを送る
 - 効果音は ID で鳴らし、BGM はビルドのときに SMF から tick 単位のイベント表に変換する
 - 以前の案（LEDC の 1 音、後で DAC のミキサー）はやめた（理由は [sound.md](sound.md#why-not-the-cyd-speaker)）
 
-English supplement: sound is a self-made 8-voice MIDI synth on the shared UART pad TX line (node 0x02), flushed once per tick. The LEDC speaker and DAC mixer plans are dropped.
+English supplement: sound is a self-made 8-voice MIDI synth on the shared UART pad TX line (node 0x10), flushed once per tick. The LEDC speaker and DAC mixer plans are dropped.
 
 ## Assets
 
