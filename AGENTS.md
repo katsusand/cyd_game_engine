@@ -4,6 +4,7 @@ This file is for AI assistants; it is kept terse on purpose. Human docs: README.
 
 ## Status
 - M1 (engine core + simulator) done; first device runs 2026-12-07 on one ST7789 unit: 40 MHz + DMA = 30 fps, 80 MHz + DMA = 59.2 fps at 60 Hz, 78 min soak OK. See docs/m0_benchmark.md Results. M2 (input: touch pad, touch calibration, BOOT, I2C expander) done in code 2026-12-07; device run pending (docs/ge_input.md checklist). Design: docs/design.md, milestones M0..M4.
+- M2b (UART pad: STM32C011, JVS-like protocol over 3.3 V UART, CYD GPIO27/22) designed in docs/uart_pad.md, not implemented; prioritized over the M2 I2C device run.
 
 ## Scope
 - Sprite + tilemap 2D only. No polygons, 3D, affine. No Wi-Fi/settings/launcher stack.
@@ -17,6 +18,7 @@ This file is for AI assistants; it is kept terse on purpose. Human docs: README.
 - `components/bench/m0_strip_bench`: keep it; the user will run it later. Selected via menuconfig "Game app".
 - `main/`: picks the app (Kconfig `APP_M1_DEMO` / `APP_M0_STRIP_BENCH`).
 - `third_party/lovyangfx_upstream` is a git submodule; don't edit, bump it.
+- `controller/stm32c011/` (planned): STM32 firmware for the UART pad, created by the user with STM32CubeMX (CMake toolchain, LL). Don't create or regenerate it; edit generated files only inside USER CODE blocks; shares `components/platform/pad_proto` with the CYD side.
 
 ## ESP-IDF
 - Pinned to ESP-IDF v5.5.6 (EIM-managed), same as esp32_project.

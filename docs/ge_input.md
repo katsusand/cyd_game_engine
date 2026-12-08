@@ -48,10 +48,12 @@ English supplement: all sources are OR-ed into one mask before edge detection, s
 | タッチ | `touching`、`touch_x`、`touch_y`（補正済みの画面座標）、`touch_raw_x`、`touch_raw_y` | 毎 tick |
 | タッチパッド | ゲームが登録した領域のボタン | エンジンが毎 tick |
 | I2C エキスパンダー | `GE_BTN_UP` から `GE_BTN_SELECT` | 毎 tick（Kconfig で選んだときだけ） |
+| UART パッド（M2b、未実装） | `GE_BTN_UP` から `GE_BTN_SELECT` | 入力タスクが tick と非同期に読み（既定 4 ms ごと）、毎 tick その結果を読む。[uart_pad.md](uart_pad.md) |
 
 - タッチは `xpt2046_softspi_get_raw()` を毎 tick 1 回呼びます。ソフトウェア SPI なので、1 回の読み取りに何 µs かかるかを、起動時に 1 回だけ計ってログに出します（`touch read takes ... us`）
 - 生の値を `ge_touch_map_t`（保存した補正、なければ既定の範囲）で画面座標に変え、画面の内側に切り詰めます
 - タッチを無効にした設定（`CYD_TOUCH_ENABLED` なし）では、タッチは常に `touching = false` で、補正の画面も出ません
+- UART パッドは、2 m 程度のケーブルでつなぐ外付けコントローラー用です（STM32C011、JVS 風のプロトコル）。I2C エキスパンダーと同じ GPIO27 と GPIO22 を使うので、同時には使えません
 
 ## Touch Calibration
 

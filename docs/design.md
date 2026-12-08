@@ -155,7 +155,7 @@ English supplement: single game task pinned to core 1; fixed-step update decoupl
 | touch pad | 画面上の領域を方向キーやボタンとみなす仮想パッド | M2 |
 | boot | BOOT ボタンを 1 つのボタン（Start など）に割り当てる | M2 |
 | i2c expander | 外付けボタンを I2C の GPIO エキスパンダー（PCF8574、TCA9555、MCP23017）経由で読む | M2 |
-| uart | 別のマイコンからボタンの状態を受け取る | 必要になったら |
+| uart | STM32C011 のパッドから JVS 風のプロトコルで受け取る（[uart_pad.md](uart_pad.md)） | M2b |
 | sim keyboard | シミュレーターでキーボードをボタンにする | M1 |
 
 ### Touch Pad Constraint
@@ -164,25 +164,37 @@ XPT2046 はシングルタッチです。「方向キーを押しながら A ボ
 
 ### External Buttons: I2C vs UART
 
-外付けボタンは、**I2C の GPIO エキスパンダー** を推奨します。
+外付けボタンは、置き場所で方式を分けます。
 
-- CYD で空いている GPIO は少ないが、I2C なら 2 本（SDA、SCL）で 8 から 16 個のボタンを読める
-- 候補の IC は TCA9555（16 ビット）、MCP23017（16 ビット）、PCF8574（8 ビット）。どれも入手しやすいモジュールがある。M2 では 3 つとも Kconfig で選べる（[ge_input.md](ge_input.md#external-buttons-i2c-expander)）
+- **外付けコントローラー（ケーブル 2 m 程度）**: UART パッド。コントローラー側に STM32C011F4P6 を置き、JVS 風のプロトコルで CYD に送る（[uart_pad.md](uart_pad.md)）。M2b
+- **本体の近く（筐体の中、数十 cm）**: I2C の GPIO エキスパンダー。M2 で実装済み（[ge_input.md](ge_input.md#external-buttons-i2c-expander)）
+
+外付けコントローラーに UART を選ぶ理由:
+
+- I2C はもともと基板の上の短い配線のための方式で、2 m のケーブルでは配線の容量で立ち上がりが鈍り、ノイズも拾いやすい。プルアップを強くしたりクロックを下げたりしても、安定するかは配線しだいになる
+- I2C は、通信の途中でケーブルを抜き差しするとバスが固まることがある（SDA が Low のまま残る）。直すにはバスの回復処理が要る。UART は抜けても受信が止まるだけで、挿し直せばそのまま続く
+- UART なら CYD 側は 2 本（TX、RX）で済み、全二重なのでバスの取り合いもない。ボタンの数は相手側のマイコンで決まり、CYD のピンは増えない
+- 代わりに相手側にマイコンとファームが要る。STM32C011F4P6 は安く、ファームは小さい（GPIO を読んで応答を返すだけ）
+
+本体の近くにボタンを置くなら、I2C エキスパンダーの方が簡単です。
+
+- I2C なら 2 本（SDA、SCL）で 8 から 16 個のボタンを読める。相手側にファームは要らず、ESP32 側は IDF 標準の I2C ドライバだけで済む
+- 候補の IC は TCA9555（16 ビット）、MCP23017（16 ビット）、PCF8574（8 ビット）。M2 では 3 つとも Kconfig で選べる
 - 400kHz なら、16 ビットを 1 回読むのは 0.1ms 程度。毎フレームのポーリングで十分速い
-- 割り込み（INT）出力を使えば、押されたときだけ読むこともできる
-- ESP32 側は IDF 標準の I2C ドライバだけで済み、相手側にファームウェアは要らない
 
-UART は、相手側にもう 1 つマイコンとそのファームウェアが要ります。代わりに、アナログスティック、多数のボタン、無線コントローラーの受信機など、ボタン以外の入力も相手側でまとめて送れます。ボタンを増やすだけなら I2C の方が簡単なので、UART はボタン以外の入力が欲しくなったときの選択肢として残します。
-
-English supplement: I2C expander is the default. UART is reserved for richer controllers that need their own MCU.
+English supplement: use the UART pad (STM32C011, JVS-like protocol) for an external controller on a ~2 m cable; I2C over a long cable suffers from capacitance and noise and the bus can hang on hot-plug. Keep the I2C expander for buttons inside or right next to the case (tens of cm).
 
 ピン割り当ての案（**実機の基板で要確認**）:
 
 | 信号 | GPIO | コネクタ | 注意 |
 | --- | --- | --- | --- |
-| SDA | 27 | CN1 | 外付けのプルアップ（4.7kΩ 程度）が要る。モジュールに付いていることが多い |
-| SCL | 22 | CN1 / P3 | 同上 |
-| INT（任意） | 35 | P3 | 入力専用ピンで内部プルアップがないので、外付けのプルアップが要る |
+| I2C SDA | 27 | CN1 | 外付けのプルアップ（4.7kΩ 程度）が要る。モジュールに付いていることが多い |
+| I2C SCL | 22 | CN1 / P3 | 同上 |
+| I2C INT（任意） | 35 | P3 | 入力専用ピンで内部プルアップがないので、外付けのプルアップが要る |
+| UART1 TX（→ パッド） | 27 | CN1 | 直列 100Ω（[uart_pad.md](uart_pad.md#wiring)） |
+| UART1 RX（← パッド） | 22 | CN1 / P3 | 同上 |
+
+UART パッドと I2C エキスパンダーは、CN1 の GPIO27 と GPIO22 を取り合うので、同時には使えません（Kconfig で片方だけを有効にします）。
 
 GPIO21 は P3 に出ていますが、LCD のバックライトに使っているので使いません。
 
@@ -238,6 +250,8 @@ cyd_game_engine/
       ge_port_cyd/      ge_core の ge_platform_t を CYD で実装したもの
       xpt2046_softspi/  タッチの読み取り
       cyd_buttons_i2c/  I2C エキスパンダーの外付けボタン（PCF8574、TCA9555、MCP23017）
+      cyd_pad_uart/     UART パッドの CYD 側（予定、M2b）
+      pad_proto/        UART パッドのパケット処理。純粋な C で、STM32 のファームと共有する（予定、M2b）
       cyd_speaker/      LEDC の矩形波
       cyd_status_led/   RGB LED
       lovyangfx_wrapper/
@@ -252,6 +266,8 @@ cyd_game_engine/
       m0_strip_bench/   M0 のベンチマーク（menuconfig で選んで起動する）
   games/
     <name>/        ゲームごとのコードとアセット
+  controller/
+    stm32c011/     UART パッドのファーム。ユーザーが STM32CubeMX で作る（予定、M2b。uart_pad.md）
   main/            どのゲームを起動するかを選ぶ（menuconfig の Game app）
   third_party/
     lovyangfx_upstream/  git submodule
@@ -306,7 +322,8 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 | --- | --- | --- |
 | M0 | リポジトリの骨組み、`cyd_lcd`、帯の DMA 転送 | 実機で全画面を何 fps で送れるか測る（40MHz、80MHz、DMA の有無）。空きヒープを測る。手順と結果は [m0_benchmark.md](m0_benchmark.md) |
 | M1 | `ge_gfx`（BG、スプライト、テキスト）、`ge_core`、シミュレーター | シミュレーターと実機で同じデモが動く。host テストで合成結果を確かめる。詳細は [ge_gfx.md](ge_gfx.md)、[ge_core.md](ge_core.md)、[sim.md](sim.md) |
-| M2 | `ge_input`（タッチパッド、BOOT、I2C エキスパンダー、タッチ補正） | 実機で外付けボタンを読める。コードは完了（2026-12-07）、実機の確認はこれから。手順は [ge_input.md](ge_input.md#device-checklist) |
+| M2 | `ge_input`（タッチパッド、BOOT、I2C エキスパンダー、タッチ補正） | 実機で外付けボタンを読める。コードは完了（2026-12-07）、実機の確認はこれから。手順は [ge_input.md](ge_input.md#device-checklist)。I2C エキスパンダーの実機確認は M2b の後に回す |
+| M2b | UART パッド（`pad_proto`、`cyd_pad_uart`、STM32C011 のファーム） | 実機で UART パッドのボタンを読める。手順は [uart_pad.md](uart_pad.md#device-checklist) |
 | M3 | `ge_audio` | 効果音を鳴らせる。BGM の方式を決める |
 | M4 | サンプルゲーム | 固定画面シューター、横スクロール、RPG の会話デモがそれぞれ動く |
 
@@ -315,6 +332,7 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 - LCD の書き込みクロックの上限。ユーザーの ST7789 の 1 台では 80MHz で約 78 分間、表示の崩れも再起動もなく動いた（他の個体はまだ）。既定値は 40MHz、DMA ありのまま（[m0_benchmark.md](m0_benchmark.md#results)）
 - DMA を有効にしたとき、空きヒープと転送速度がどう変わるか（1 台で確認済み: DMA on では転送と合成が重なる。空きヒープは DMA の有無で変わらず 337KB。[m0_benchmark.md](m0_benchmark.md#results)）
 - flash を QIO や 80MHz にできるか（rodata の読み出し速度に効く）
-- I2C エキスパンダーのどの型番を使うか（M2 では PCF8574、TCA9555、MCP23017 を選べる。モジュールが届いてから決める）と、ボタンの数
+- I2C エキスパンダーのどの型番を使うか。I2C は近距離用（本体の近くのボタン）になったので、優先度は下げる。手に入りやすい MCP23017 が有力（M2 では PCF8574、TCA9555、MCP23017 を選べる）
+- STM32C011F4P6 のピン割り当ての要確認点（`.ioc` を作るときに確かめる）: マルチボンドのピン、PA14-BOOT0 の起動条件、PC14/PC15 を入力に使う条件、USART1 を PA0/PA1 に出せること（[uart_pad.md](uart_pad.md#stm32c011f4p6)）
 - BGM を鳴らすか。鳴らすなら DAC のミキサーを作るか
 - 日本語フォントに何を使うか（ライセンスと文字数）
