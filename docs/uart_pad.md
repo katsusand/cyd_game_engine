@@ -113,10 +113,39 @@ E0 | DST | LEN | DATA ... | SUM
 | 項目 | 内容 |
 | --- | --- |
 | `E0` | SYNC。パケットの始まり |
-| `DST` | あて先のアドレス。ホスト（CYD）0x00、パッド 0x01、ブロードキャスト 0xFF |
+| `DST` | あて先のアドレス。ホスト（CYD）0x00、パッド 0x01、ブロードキャスト 0xFF（[Address Map](#address-map)） |
 | `LEN` | DATA の byte 数 + 1（SUM の 1 byte を含む） |
 | `DATA` | コマンド（要求）、または STATUS と REPORT（応答） |
 | `SUM` | (`DST` + `LEN` + `DATA` の全 byte) & 0xFF。SYNC は含めない |
+
+### Address Map
+
+アドレスの使い方です。JVS と同じく、返事ができる機器のアドレスは「つないだ場所の番号」で、種類は機能の問い合わせ（`14`）で調べます。受けるだけの機器は問い合わせに答えられないので、種類ごとに決まったアドレスで待ちます。
+
+| 範囲 | 使い方 | 決め方 |
+| --- | --- | --- |
+| 0x00 | ホスト（CYD） | 固定 |
+| 0x01〜0x0F | 返事ができる機器（パッドなど）。アドレスは番号で、種類は `14` で調べる | 今はパッド 1 台で、0x01 に固定。将来は割り当てる（下を参照） |
+| 0x10〜0x1F | 受けるだけの機器。アドレスが種類を表す | 固定。0x10 = シンセ（[sound.md](sound.md)）。ほかは空き |
+| 0x20〜0xFE | 予約 | |
+| 0xFF | ブロードキャスト | 固定。受けるだけの機器は受けない |
+
+- 0xD0 と 0xE0 は、DST に使うといつもエスケープされるので、割り当てない（予約の範囲にある）
+- 種類のアドレス（0x10〜0x1F）は、同じ種類の機器を何台つないでも、全部が同じパケットを受ける
+- 返事ができる機器の種類で、JVS の機能コードにないもの（例 振動、LED の出力）は、`14` の答えに独自のコードを足して表す（今はない）
+- 受けるだけの機器がブロードキャストを受けないのは、パッドが未接続の間、CYD が約 1 秒ごとにリセット（`F0 D9`）をブロードキャストで送るため（[Disconnect And Reconnect](#disconnect-and-reconnect)）
+
+#### Future: Multiple Pads
+
+**保留**です。今は作りません。2P 用のパッドなどを足すときのために、0x01〜0x0F を空けてあります。案:
+
+- SENSE 線がないので、JVS のように `F1` のブロードキャストで順に割り当てることはできない（アドレスのないパッドが全部同時に答えてぶつかる）
+- 案: START を押しているパッドだけが、参加の問い合わせのブロードキャストに、自分の UID（STM32 の 96 bit の固有 ID）を付けて答える。CYD はその UID に次のアドレスを割り当てる（先に押した方が 1P）。アドレスは RAM に持ち、電源が切れたら参加し直す
+- 1 台だけのときの手間を省くため、今の「START を押していなくても 0x01 で答える」動きは残せる
+- 配線: RX（パッド → CYD）は 1 本なので、パッドは自分が答えるときだけ TX を出力にし、ほかは入力にする。CYD の RX にはプルアップを付ける。2 人が同時に押したときの衝突は、各 TX の 100Ω で電流を抑え、SUM のやり直しで回復する
+- 別の案として、1 台のパッドで 2 人分を読む（`20 02 02`）方法もある。プロトコルは数字が変わるだけだが、ピンの多いマイコンが要る
+
+English supplement: 0x01-0x0F are positional addresses for nodes that can reply (type discovered with command 14, as in JVS); 0x10-0x1F are fixed type addresses for receive-only nodes (0x10 = synth), which never accept broadcast. Multiple pads are deferred; the sketch is press-START-to-join with the STM32 UID and TX tri-stated when not replying.
 
 ### Escape
 
@@ -145,9 +174,9 @@ English supplement: LEN and SUM are computed on unescaped bytes; escaping is app
 
 STATUS が `01` のときは、続いてコマンドごとに REPORT（`01` 正常、`02` パラメーターの誤り）と、そのコマンドのデータが並びます。1 つのパケットに複数のコマンドを入れてもよい（JVS と同じ）ですが、CYD は 1 つのパケットに 1 つのコマンドだけを入れて送ります。パッドは、自分のアドレス（0x01）とブロードキャスト（0xFF）以外にあてたパケットを無視します。
 
-STATUS `03`（SUM エラー）と `04`（あふれ）も、DST が 0x01 か 0xFF のパケットにだけ返します。ほかのあて先（例 これから足すかもしれない 0x02 のシンセ）のパケットは、壊れていても応答せずに捨てます。同じ線に別のノードあてのパケットが流れても、CYD に頼んでいない応答が届かないようにするためです。
+STATUS `03`（SUM エラー）と `04`（あふれ）も、DST が 0x01 か 0xFF のパケットにだけ返します。ほかのあて先（例 0x10 のシンセ。[sound.md](sound.md)）のパケットは、壊れていても応答せずに捨てます。同じ線に別のノードあてのパケットが流れても、CYD に頼んでいない応答が届かないようにするためです。
 
-English supplement: STATUS 03/04 are sent only for broken packets whose DST is 0x01 or 0xFF; broken packets to other addresses (e.g. a future synth at 0x02) are dropped silently.
+English supplement: STATUS 03/04 are sent only for broken packets whose DST is 0x01 or 0xFF; broken packets to other addresses (e.g. the synth at 0x10, docs/sound.md) are dropped silently.
 
 ### Example
 
@@ -254,7 +283,7 @@ CYD 側（`cyd_pad_uart`）の動きです。パッドは、ゲームのタス�
 4 ms の周期に収まります。エスケープで byte が増えても（最悪で応答は 2 倍近く）、3 ms のタイムアウトの中に収まります。
 
 - ドライバは、受信が止まってから決まった時間（RX timeout）たって、FIFO の byte をリングバッファに移す。既定の 10 symbol（約 0.87 ms）では待ちが長いので、2 symbol（約 0.17 ms）にしている
-- ドライバのリングバッファは 256 byte（ハードウェアの FIFO の 128 byte より大きくする決まり）、送信のバッファはなし（7 byte の要求は FIFO にそのまま入る）
+- ドライバのリングバッファは 256 byte（ハードウェアの FIFO の 128 byte より大きくする決まり）、送信のバッファはなし（7 byte の要求は FIFO にそのまま入る。M3 で要求の直後に音のパケットを足しても 39 byte 以下で、FIFO に収まる。[sound.md](sound.md#poll-cycle)）
 - `CYD_PAD_UART_POLL_MS` を 2 にしたときは、タイムアウトした回だけ周期を超える（`vTaskDelayUntil()` は次の周期をすぐに始める）
 
 ### Shared State
