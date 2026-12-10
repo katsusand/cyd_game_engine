@@ -2,7 +2,7 @@
 
 ## Overview
 
-外付けコントローラー（UART パッド）の設計です。M2b で作ります。**この文書の内容はまだ実装していません**（CYD 側のドライバ、STM32 のファームのアプリ部分、host テストは、これから作ります。STM32 の CubeMX のプロジェクトだけは `controller/stm32c011/` にあります）。
+外付けコントローラー（UART パッド）の設計です。M2b で作ります。CYD 側（`pad_proto`、`cyd_pad_uart`、host テスト）は実装しました（2026-12-08。実機の確認はこれから）。STM32 のファーム（`controller/stm32c011/`、アプリは `App/pad_app.c`）も実装しました（2026-12-08。実機の確認はこれから。状況は [Code Layout](#code-layout)）。
 
 外付けのボタンを 2 m 程度のケーブルでつなぎたいので、コントローラー側に STM32C011F4P6（TSSOP20）を置き、ボタンの状態を UART で CYD に送ります。I2C エキスパンダーを 2 m の I2C で引き回すと不安定になりやすいためです（理由は [design.md](design.md#external-buttons-i2c-vs-uart)）。
 
@@ -48,7 +48,7 @@ English supplement: "JVS-like" means JVS packet framing, escaping, checksum and 
 | 3.3V | | CN1 | パッドの電源 |
 | GND | | CN1 | |
 
-**実機の基板で要確認**です。GPIO27 と GPIO22 は、I2C エキスパンダーの SDA と SCL（[ge_input.md](ge_input.md#external-buttons-i2c-expander)）と同じピンなので、UART パッドと I2C ボタンは同時には使えません（Kconfig で片方だけを有効にする）。
+**実機の基板で要確認**です。GPIO27 と GPIO22 は、I2C エキスパンダーの SDA と SCL（[ge_input.md](ge_input.md#external-buttons-i2c-expander)）と同じピンなので、UART パッドと I2C ボタンは同時には使えません（Kconfig で片方だけを有効にする。同じピンで両方を有効にすると、ビルドが止まる。[Kconfig](#kconfig)）。
 
 ### STM32C011F4P6
 
@@ -96,6 +96,9 @@ PC15 の LED で、パッドの状態を表します。
 | 問い合わせが途絶えた（例 200 ms より長く来ない） | 遅い点滅（例 約 500 ms ごとに反転） |
 
 - LED はパッドが自分で決める。CYD から LED を操作するコマンド（JVS の汎用出力、コマンド `32`）は、今は作らない
+- 「問い合わせ」として数えるのは、あて先が 0x01 か 0xFF で SUM が合うパケット（ブロードキャストのリセットも含む）。SUM の誤りなどは数えない
+- 点滅の周期は 1 ms の tick で数える（受けた回数ではなく時間で反転する）。最後の有効な問い合わせから 200 ms より長くたつと遅い点滅になる
+- LED の極性は、PC15 が high で点灯する（ピン → 抵抗 → LED → GND）と仮定している（`App/pad_app.c` の `LED_ACTIVE_HIGH`）。基板が逆なら、このマクロを 0 にする
 
 English supplement: on = powered, no poll yet; fast blink (toggle about every 100 ms while polls arrive) = connected; slow blink = no poll for a while (e.g. >200 ms). The JVS general-purpose output command (32) is not planned now.
 
@@ -141,6 +144,10 @@ English supplement: LEN and SUM are computed on unescaped bytes; escaping is app
 | `04` | あふれ（受信や応答のバッファに収まらない） |
 
 STATUS が `01` のときは、続いてコマンドごとに REPORT（`01` 正常、`02` パラメーターの誤り）と、そのコマンドのデータが並びます。1 つのパケットに複数のコマンドを入れてもよい（JVS と同じ）ですが、CYD は 1 つのパケットに 1 つのコマンドだけを入れて送ります。パッドは、自分のアドレス（0x01）とブロードキャスト（0xFF）以外にあてたパケットを無視します。
+
+STATUS `03`（SUM エラー）と `04`（あふれ）も、DST が 0x01 か 0xFF のパケットにだけ返します。ほかのあて先（例 これから足すかもしれない 0x02 のシンセ）のパケットは、壊れていても応答せずに捨てます。同じ線に別のノードあてのパケットが流れても、CYD に頼んでいない応答が届かないようにするためです。
+
+English supplement: STATUS 03/04 are sent only for broken packets whose DST is 0x01 or 0xFF; broken packets to other addresses (e.g. a future synth at 0x02) are dropped silently.
 
 ### Example
 
@@ -230,8 +237,9 @@ CYD 側（`cyd_pad_uart`）の動きです。パッドは、ゲームのタス�
 
 ### Input Task
 
-- FreeRTOS のタスク `cyd_pad_uart` を core 0 に置く（[design.md](design.md#game-loop) で core 0 を入力と音のタスクに充てている。スタックは Memory Budget の「入力 4KB」）。優先度は idle より上で、具体的な値は実装のときに決める
-- 決まった周期（既定 4 ms、約 250 Hz。Kconfig `CYD_PAD_UART_POLL_MS`）で、スイッチ読み出し（`20 01 02`）を送り、応答をタイムアウト付き（例 3 ms）で待つ。ESP-IDF の UART ドライバの読み出し（`uart_read_bytes()`）で待ってかまわない（ゲームのタスクではないため）
+- FreeRTOS のタスク `cyd_pad_uart` を core 0 に置く（[design.md](design.md#game-loop) で core 0 を入力と音のタスクに充てている。スタックは Memory Budget の「入力 4KB」）。優先度は 6（ゲームのタスクは core 1 の 5。core 0 にあるのは ESP-IDF のシステムのタスク（ipc、esp_timer。どちらも上）と idle だけ。入力タスクはほとんど寝ているので、上にしても他を邪魔しない）
+- 決まった周期（既定 4 ms、約 250 Hz。Kconfig `CYD_PAD_UART_POLL_MS`）で、スイッチ読み出し（`20 01 02`）を送り、応答をタイムアウト付き（例 3 ms）で待つ。ESP-IDF の UART ドライバの読み出し（`uart_read_bytes()`）で待ってかまわない（ゲームのタスクではないため）。送る前に `uart_flush_input()` で古い受信を捨てる。DST が 0x00 以外のパケットは読み飛ばし、SUM の誤りや形の誤り（LEN）が来たら待たずにその回を失敗にする
+- パッドは、DST が 0x01 か 0xFF のパケットで SUM の誤りやあふれを受けると、1 byte の DATA（STATUS `03` か `04`）で応答する（[Response](#response)、[Firmware Details](#firmware-details)）。スイッチ読み出しへの応答がこの形なら、`cyd_pad_uart_logic_switch_reply()` は STATUS が `01` でないので BAD_STATUS（エラーの数の「status」）にする。`F1` への応答なら、接続とはみなさない。要求に対応しない遅れた応答（例 SUM の壊れたブロードキャストのリセットへの STATUS `03`）は、次の要求を送る前の `uart_flush_input()` で捨てる
 - 有効な応答なら、ボタンの状態を `GE_BTN_*` に直して、ゲームのタスクと共有する状態を更新する
 - 周期は `vTaskDelayUntil()` で刻む（応答を待った時間の分だけ周期が延びないように）。ms 単位の周期にできるのは、`sdkconfig.defaults` で `CONFIG_FREERTOS_HZ=1000` にしてあるため（100 Hz だと 10 ms 単位になる）
 
@@ -244,6 +252,10 @@ CYD 側（`cyd_pad_uart`）の動きです。パッドは、ゲームのタス�
 | 合計（パッドの処理は数 µs） | 16 | 約 1.4 ms |
 
 4 ms の周期に収まります。エスケープで byte が増えても（最悪で応答は 2 倍近く）、3 ms のタイムアウトの中に収まります。
+
+- ドライバは、受信が止まってから決まった時間（RX timeout）たって、FIFO の byte をリングバッファに移す。既定の 10 symbol（約 0.87 ms）では待ちが長いので、2 symbol（約 0.17 ms）にしている
+- ドライバのリングバッファは 256 byte（ハードウェアの FIFO の 128 byte より大きくする決まり）、送信のバッファはなし（7 byte の要求は FIFO にそのまま入る）
+- `CYD_PAD_UART_POLL_MS` を 2 にしたときは、タイムアウトした回だけ周期を超える（`vTaskDelayUntil()` は次の周期をすぐに始める）
 
 ### Shared State
 
@@ -288,11 +300,18 @@ English supplement: a dedicated input task on core 0 polls the pad every CYD_PAD
 3. ID（`10`）と機能（`14`）を読み、ログに出す（例 `pad: id "CYD-PAD;STM32C011;v1", 1 player, 12 buttons`）
 4. 応答がなければ、警告をログに出し、未接続として続ける（ゲームはパッドなしで動く。I2C ボタンと同じ考え方）。見つかったのが後でも、そのときに ID と機能をログに出す
 
+- 接続とみなすのは `F1` に STATUS `01`、REPORT `01` の 2 byte が返ったとき。ID や機能の応答がおかしいときは、警告をログに出すだけで接続として続ける（スイッチ読み出しが使えれば足りるため）
+- `cyd_pad_uart_init()` は UART のドライバを入れてタスクを作るだけで、すぐ戻る。ドライバやタスクを作れなかったときは、警告をログに出し、無効のまま `ESP_OK` を返す
+- タスクの始めに、周期とピンを 1 回ログに出す（例 `polling every 4 ms (4 ticks), UART1 TX 27 RX 22, 115200 bps`）
+
 ### Disconnect And Reconnect
 
 - 応答のない問い合わせが続けて N 回（例 25 回、4 ms 周期で約 100 ms）になったら、未接続とみなして `held` と `pressed_since_read` を 0 にする（押しっぱなしのまま残らないように）。それより短い抜けでは、前の `held` を使い続ける
-- 未接続の間は、入力タスクが約 1 秒ごとに初期化（リセット 2 回、`F1 01`）をやり直す。応答が来たら接続に戻り、ログに出す
-- SUM エラー、STATUS が `01` 以外、形の合わない応答、タイムアウトの数を数え、取り出せるようにする（`cyd_buttons_i2c_error_count` と同じ考え方）
+- 未接続の間は、入力タスクが約 1 秒ごとに初期化（リセット 2 回、`F1 01`、ID、機能）をやり直す。未接続になった直後は 1 回すぐにやり直し、その後は前の試しの始まりから 1 秒ごと。未接続の間はスイッチ読み出しを送らない。応答が来たら接続に戻り、ログに出す（約 1 秒で復帰）
+- SUM エラー、STATUS（または REPORT）が `01` 以外、形の合わない応答、タイムアウトの数を数え、取り出せるようにする（`cyd_pad_uart_error_count()` は 4 つの和。`cyd_buttons_i2c_error_count` と同じ考え方）。数えるのは接続中のスイッチ読み出しだけで、未接続の間の初期化の失敗は数えない（パッドをつないでいないだけで数が増えないように）
+- 失敗の種類は問わず、続けて N 回で未接続になる。1 回でも有効な応答が来たら、続けての回数は 0 に戻る
+- 接続と未接続の移り変わりを、その時点の数と一緒にログに出す。スイッチ読み出しの失敗は、最初の 1 回と、合計が 100 の倍数になったときにログに出す
+- この状態機械と共有の状態は `cyd_pad_uart_logic.c`（純粋な C。時刻は引数で渡す）にあり、host テストで確かめる。ロックは持たず、`cyd_pad_uart.c` が portMUX のクリティカルセクションで包む
 
 ### Combining
 
@@ -309,7 +328,7 @@ held = BOOT | cyd_buttons_i2c_read() | cyd_pad_uart_read();
 STM32C011 のファームの方針です。
 
 - クロックは HSI48 を 4 で割った 12 MHz（SYSCLK、AHB、APB、USART1 とも 12 MHz。外付けの水晶は使わない）。115200 bps の誤差は約 0.16% で、UART には十分。ボタンを 1 ms ごとに読み、1 byte ずつ割り込みで受けるだけなので、速さも足りる
-- 1 ms ごと（SysTick など）に 12 本の GPIO を読む
+- 1 ms ごと（SysTick）に 12 本の GPIO を読む
 - チャタリングの除去は、最初の変化をすぐに確定し、そのピンのそれ以降の変化を 5 ms 無視する（lock-out、eager debounce）。除去のために遅れることはない。押した状態は少なくとも 5 ms 続いて見えるので、4 ms 周期の問い合わせで取りこぼさない
 - USART1 の受信割り込みで 1 byte ずつ受け取り、状態機械でパケットを組み立てる（`pad_proto` の逐次解析）
 - パケットがそろったら、確定済みのボタンの状態から応答をすぐに組み立てて送る
@@ -317,18 +336,59 @@ STM32C011 のファームの方針です。
 
 English supplement: eager debounce: the first edge is reported at once and further changes on that pin are ignored for 5 ms, so debouncing adds no latency.
 
+### Firmware Details
+
+`controller/stm32c011/App/pad_app.c` の実装です（2026-12-08。実機の確認はこれから）。
+
+| 文脈 | 優先度（NVIC） | 内容 |
+| --- | --- | --- |
+| SysTick（1 ms） | 3 | `pad_app_tick_1ms()`: ボタンの読み取り、チャタリング除去、状態 LED |
+| USART1 の受信割り込み | 0 | `pad_app_usart1_irq()`: 1 byte を `pad_proto` の逐次解析に入れ、そろった要求をメインループに渡す |
+| メインループ | | `pad_app_poll()`: 要求があれば応答を作って送る。なければ `__WFI()` で寝る |
+
+- SysTick: `LL_Init1msTick()`（CubeMX の生成コード）は SysTick を 1 ms で動かすが、割り込み（TICKINT）は有効にしない。`pad_app_init()` が `LL_SYSTICK_EnableIT()` で有効にし、`SysTick_Handler` の USER CODE の区画から `pad_app_tick_1ms()` を呼ぶ
+- ボタン: tick ごとに GPIOA と GPIOB の入力レジスタを 1 回ずつ読み（`LL_GPIO_ReadInputPort`）、`main.h` の User Label のマクロ（`button_up_Pin`、`button_up_GPIO_Port` など）の表で `GE_BTN_*` のビットに並べる（active low）
+- チャタリング除去: ピンごとに lock-out の数（`uint8_t` × 12）を持つ。数が 0 のピンが変わったら、確定した状態をすぐに反転し、数を 5 にする。数は tick ごとに 1 ずつ減り、その間（5 ms）はそのピンの変化を無視する。確定した状態（`uint32_t`）は SysTick だけが書く
+- 受信の割り込み: CubeMX は NVIC で USART1 の割り込みを有効にするが、USART の割り込み要因は有効にしない。`pad_app_init()` がエラーのフラグを消し、RDR を空にしてから RXNE（C0 では RXNE_RXFNE。FIFO は無効）の割り込みを有効にする
+- 受信のエラー: ORE、FE、NE のどれかが立っていたら、3 つとも ICR で消し（ORE を残すと受信が止まる）、組み立て途中のパケットを捨て、その byte も捨てる
+- 要求の受け渡し: あて先が 0x01 か 0xFF の正しいパケットは、1 つだけの「保留中の要求」の枠に写してフラグを立てる。枠がふさがっているときに来た要求は捨てて数える（CYD は応答を待ってから次を送るので、ふつうは起きない）。メインループは要求を手元に写してすぐに枠を空けるので、応答を送っている間も次の要求を受けられる
+- 逐次解析のエラーへの応答: DST が 0x01 か 0xFF なら、SUM の誤りには STATUS `03`、あふれ（LEN - 1 > 32）には STATUS `04` を、1 byte の DATA で返す（CYD がタイムアウトを待たずに失敗を数えられるように）。ほかのあて先のときは応答しない（[Response](#response)）。どちらも DST にかかわらず `sum_errors`、`overflows` に数える。LEN = 0 は数えるだけで応答しない
+- 応答: `pad_proto_pad_handle()` に確定したボタンの状態と ID `CYD-PAD;STM32C011;v1` を渡して DATA を作り、`pad_proto_encode()` でホスト（0x00）あてのパケットにして送る
+- 送信: TXE（TXFNF）を待って 1 byte ずつ書く（ポーリング）。ふつうは 9 byte（約 0.8 ms）、最大 71 byte（約 6.2 ms）。全二重で DE のピンもないので、TC は待たない。送っている間も SysTick と受信の割り込みは動く
+- 寝るとき: 割り込みを禁止してフラグを確かめ、禁止したまま `__WFI()` で寝て、起きてから許可する（確かめた直後に来た要求で、次の割り込みまで待たされないように）
+- リセット（`F0 D9`）: 何も送らず、逐次解析もリセットしない。解析はパケットがそろうたびに「SYNC 待ち」に戻っており、リセットの要求そのものが保留中の要求だったため。メインループからリセットすると、すでに届き始めた次のパケット（2 回目の `F0 D9` など）を捨ててしまう。ボタンの読み取りは止めない
+- 数: `pad_app_stats`（`requests`、`replies`、`uart_errors`、`sum_errors`、`overflows`、`format_errors`、`dropped`）。デバッガーで読む
+- printf と malloc は使わない
+
+English supplement: SysTick (1 ms) scans and debounces, the USART1 RX ISR decodes and hands one pending request to the main loop, which replies by polled TX and otherwise sleeps in WFI. Decoder SUM errors get STATUS 03 and overflows STATUS 04, only when DST is 0x01 or 0xFF (counted for any DST). A reset (F0 D9) sends nothing and does not touch the decoder, which is already idle after every complete packet.
+
 ## Code Layout
 
-実装するときの案です。`controller/stm32c011/` の CubeMX のプロジェクト以外は、まだありません。
+`pad_proto`、`cyd_pad_uart` とそれぞれの host テスト、STM32 のファームのアプリ（`controller/stm32c011/App/`）があります。
 
 | 場所 | 内容 |
 | --- | --- |
 | `components/platform/pad_proto/` | パケットの組み立て、エスケープ、SUM、逐次解析（状態機械）。純粋な C で、ESP-IDF のヘッダーを使わない。CYD、STM32 のファーム、host テストで共有する |
-| `components/platform/cyd_pad_uart/` | ESP-IDF の UART ドライバを使う CYD 側の部品。入力タスク `cyd_pad_uart` と `cyd_pad_uart_read()` などを持つ |
-| `controller/stm32c011/` | STM32 のファーム。CubeMX のプロジェクトはユーザーが作った（下を参照）。アプリのコードはこれから |
-| `test/host/test_pad_proto.c` | `pad_proto` の host テスト。`test/host/run.sh` に `cyd_buttons_i2c_logic` と同じ形で加える |
+| `components/platform/cyd_pad_uart/` | ESP-IDF の UART ドライバを使う CYD 側の部品。入力タスク `cyd_pad_uart` と `cyd_pad_uart_init()`、`cyd_pad_uart_read()`、`cyd_pad_uart_connected()`、`cyd_pad_uart_error_count()` を持つ（形は `cyd_buttons_i2c` にならう）。無効のときは何もしない関数だけになる |
+| `components/platform/cyd_pad_uart/cyd_pad_uart_logic.c` | 純粋な C の部分: 共有の状態（`held`、`pressed_since_read`）、接続の状態機械（N = `CYD_PAD_UART_FAIL_LIMIT` = 25）、やり直しの時刻（`CYD_PAD_UART_RETRY_MS` = 1000）、エラーの数、スイッチ読み出しと `F1` の応答の判定 |
+| `controller/stm32c011/` | STM32 のファーム。CubeMX のプロジェクトはユーザーが作った（下を参照） |
+| `controller/stm32c011/App/pad_app.c`、`pad_app.h` | ファームのアプリ（[Firmware Details](#firmware-details)）。生成されたファイルからは USER CODE の区画で呼ぶだけ |
+| `test/host/test_pad_proto.c` | `pad_proto` の host テスト（`test/host/run.sh`） |
+| `test/host/test_cyd_pad_uart_logic.c` | `cyd_pad_uart_logic` の host テスト。[Shared State](#shared-state) の短い押下の例、押しっぱなし、読んだら 0 に戻ること、ちょうど N 回で未接続、成功で回数が 0 に戻ること、やり直しの時刻（32 bit の ms の一周も）、エラーの数、応答の判定 |
 
 シミュレーターは変えません（キーボードがボタンのまま）。
+
+### pad_proto API
+
+`components/platform/pad_proto/include/pad_proto.h` の公開関数です。malloc も stdio も使わず、バッファは固定の大きさです（DATA は最大 `PAD_PROTO_MAX_DATA` = 32 byte。いちばん大きい ID の応答が、29 文字までの ID を入れられる大きさ）。ボタンのマスクは `GE_BTN_*` と同じビットです（`ge_core.h` は include しない）。
+
+- `pad_proto_encode()`: DATA からパケット（SYNC、DST、LEN、DATA、SUM、エスケープ込み）を作る。収まらなければ 0
+- `pad_proto_decoder_reset()`、`pad_proto_decoder_feed()`: 1 byte ずつの逐次解析。`PACKET` のときに `dst`、`data`、`data_len` が読める。SUM の誤り、あふれ（LEN - 1 > 32）、LEN = 0 を返し、次の `E0` で立ち直る
+- `pad_proto_buttons_to_switch()`、`pad_proto_switch_to_buttons()`: `GE_BTN_*` と JVS のプレイヤーの 2 byte の変換（[Button Map](#button-map)）
+- `pad_proto_req_reset()`、`_set_addr()`、`_id()`、`_features()`、`_switch()`: CYD が送る要求の DATA を作る
+- `pad_proto_parse_switch_reply()`、`_id_reply()`、`_features_reply()`: 応答の DATA を確かめて取り出す（STATUS `01`、REPORT `01` で、形が合うときだけ true）
+- `pad_proto_pad_accepts()`: パッドが受けるあて先か（0x01 と 0xFF）
+- `pad_proto_pad_handle()`: パッド側。要求の DATA のコマンドを順に処理して応答の DATA を作る。リセットは 0 を返してイベントで知らせる。パラメーターが途中で切れたコマンドは REPORT `02` で処理を終える。応答が収まらなければ STATUS `04` だけを返す
 
 ### Kconfig
 
@@ -337,13 +397,19 @@ menuconfig の `CYD UART pad` で選びます。命名は `components/platform/c
 | 項目 | 既定値 | 内容 |
 | --- | --- | --- |
 | `CYD_PAD_UART_ENABLED` | n | UART パッドを使う |
-| `CYD_PAD_UART_PORT` | 1 | UART の番号 |
-| `CYD_PAD_UART_TX_GPIO` | 27 | CYD の TX |
-| `CYD_PAD_UART_RX_GPIO` | 22 | CYD の RX |
-| `CYD_PAD_UART_BAUD` | 115200 | |
-| `CYD_PAD_UART_POLL_MS` | 4 | 入力タスクがパッドに問い合わせる周期（範囲 例 2..20 ms）。5 ms より長くすると、パッドの lock-out（5 ms）より短い押下を取りこぼすことがある |
+| `CYD_PAD_UART_PORT` | 1 | UART の番号（範囲 1..2。UART0 はコンソール） |
+| `CYD_PAD_UART_TX_GPIO` | 27 | CYD の TX（範囲 0..33。34..39 は入力専用） |
+| `CYD_PAD_UART_RX_GPIO` | 22 | CYD の RX（範囲 0..39）。内部プルアップを有効にする |
+| `CYD_PAD_UART_BAUD` | 115200 | 範囲 9600..1000000。パッドのファームと合わせる |
+| `CYD_PAD_UART_POLL_MS` | 4 | 入力タスクがパッドに問い合わせる周期（範囲 2..20 ms）。5 ms より長くすると、パッドの lock-out（5 ms）より短い押下を取りこぼすことがある |
 
-I2C ボタンと同じピンなので、両方を有効にしたときは、ビルドか起動時に止める（どちらにするかは実装のときに決める）。
+I2C ボタンと同じピンなので、ビルドで止めます。`CYD_PAD_UART_ENABLED` で、I2C ボタンのチップが Off 以外で、パッドの TX か RX が I2C の SDA か SCL と同じ GPIO のとき、`cyd_pad_uart.c` の `#error` でビルドが失敗します。
+
+```text
+error: #error "CYD UART pad and CYD I2C buttons share a GPIO: set the I2C buttons chip to Off or move the pins (menuconfig)"
+```
+
+ピンが重ならなければ、両方を同時に使えます（ボタンは OR でまとまる）。
 
 ### STM32CubeMX Settings
 
@@ -366,14 +432,48 @@ CMake なので、arm-none-eabi-gcc でのビルドと、STM32CubeIDE での利�
 
 ### Adding pad_proto
 
-CubeMX で生成した後に、次のように足します。
+CubeMX で生成したプロジェクトに、次のように足してあります。
 
-- CubeMX が生成したコードは、`/* USER CODE BEGIN */` と `/* USER CODE END */` の区画の外を手で直さない（作り直したときに消えるため）
-- アプリのコードは別のファイル（例 `App/pad_app.c`）に置き、`main.c` の USER CODE の区画から呼ぶ（初期化と、メインループ）
-- `pad_proto` とアプリのファイルは、トップの `CMakeLists.txt` の、ユーザー用に空けてある場所に足す。生成された `CMakeLists.txt` には USER CODE の区画はなく、代わりに `target_sources` の `# Add user sources here`、`target_include_directories` の `# Add user defined include paths`、`target_compile_definitions` の `# Add user defined symbols` などのコメントがある（ファイルの先頭のコメントのとおり、CubeMX はこのファイルを最初に 1 回だけ生成し、作り直さない）。ここで `../../components/platform/pad_proto/` のソースとインクルードのパスを加える。CubeMX が作り直す `cmake/stm32cubemx/CMakeLists.txt` は直さない
-- 割り込みのハンドラ（`stm32c0xx_it.c`）では、USER CODE の区画から `pad_app` の関数を呼ぶ
+- CubeMX が生成したコードは、`/* USER CODE BEGIN */` と `/* USER CODE END */` の区画の外を手で直さない（作り直したときに消えるため）。`stm32c011.ioc`、`cmake/stm32cubemx/`、`Drivers/`、スタートアップとリンカーのファイルも直さない
+- アプリのコードは `App/pad_app.c` と `App/pad_app.h` に置き、生成されたファイルの次の区画から呼ぶ
 
-English supplement: never edit CubeMX-generated C code outside USER CODE blocks; put app code in separate files. The top-level CMakeLists.txt is generated once and has "# Add user sources here" style slots instead of USER CODE blocks: add pad_proto from ../../components/platform/pad_proto/ there, not in cmake/stm32cubemx/.
+  | ファイル | USER CODE の区画 | 中身 |
+  | --- | --- | --- |
+  | `Core/Src/main.c` | `Includes` | `#include "pad_app.h"` |
+  | `Core/Src/main.c` | `2` | `pad_app_init();` |
+  | `Core/Src/main.c` | `3`（`while (1)` の中） | `pad_app_poll();` |
+  | `Core/Src/stm32c0xx_it.c` | `Includes` | `#include "pad_app.h"` |
+  | `Core/Src/stm32c0xx_it.c` | `SysTick_IRQn 0` | `pad_app_tick_1ms();` |
+  | `Core/Src/stm32c0xx_it.c` | `USART1_IRQn 0` | `pad_app_usart1_irq();` |
+
+- トップの `CMakeLists.txt` には USER CODE の区画がなく、代わりにユーザー用に空けてある場所がある（ファイルの先頭のコメントのとおり、CubeMX はこのファイルを最初に 1 回だけ生成し、作り直さない）。次のように足した（パスは `${CMAKE_CURRENT_SOURCE_DIR}` から）
+  - `# Add user sources here`: `App/pad_app.c`、`../../components/platform/pad_proto/pad_proto.c`
+  - `# Add user defined include paths`: `App`、`../../components/platform/pad_proto/include`
+- CubeMX が作り直す `cmake/stm32cubemx/CMakeLists.txt` は直さない
+- `cmake/gcc-arm-none-eabi.cmake` にはもとから `-ffunction-sections -fdata-sections` と `-Wl,--gc-sections` があるので、`pad_proto` の使わない関数（CYD 側の関数）はリンクで落ちる。コンパイルとリンクのオプションは足していない
+
+English supplement: never edit CubeMX-generated C code outside USER CODE blocks; app code lives in App/pad_app.c. The top-level CMakeLists.txt is generated once and has "# Add user sources here" style slots: pad_app.c, pad_proto.c and their include dirs are added there, not in cmake/stm32cubemx/. The toolchain file already uses -ffunction-sections and --gc-sections.
+
+### Build
+
+ファームのビルドです。arm-none-eabi-gcc を PATH に入れておく（例 STM32CubeIDE に入っている GNU tools。macOS では `/Applications/STM32CubeIDE.app/Contents/Eclipse/plugins/com.st.stm32cube.ide.mcu.externaltools.gnu-tools-for-stm32.*/tools/bin`）。cmake と ninja も要ります。
+
+```sh
+cd controller/stm32c011
+cmake --preset Release && cmake --build --preset Release   # build/Release/stm32c011.elf
+cmake --preset Debug && cmake --build --preset Debug       # build/Debug/stm32c011.elf
+```
+
+大きさ（2026-12-08、GNU tools for STM32 14.3）:
+
+| ビルド | FLASH（16 KB） | RAM（6 KB） |
+| --- | --- | --- |
+| Release（-Os） | 4204 B（26%） | 1696 B（28%） |
+| Debug（-O0） | 8752 B（53%） | 1704 B（28%） |
+
+- RAM のうち 1536 B は、リンカースクリプトが取っておくヒープ（0x200）とスタック（0x400）。アプリとドライバの静的な変数は 160 B 程度
+- いちばん深いスタックの使い方は `pad_app_poll()` の 184 B（`-fstack-usage` の `.su`）
+- `App/` は `-Wall -Wextra -Wconversion` で警告なし
 
 ## Bring-up Without The Controller
 
@@ -392,6 +492,9 @@ STM32 の基板ができる前に、CYD 側を確かめる案です。
 - [ ] 12 ボタンが全部、[Button Map](#button-map) のとおりに効く
 - [ ] 方向キーと A などの同時押しが効く
 - [ ] 状態 LED（PC15）が、電源だけで点灯、接続中は速い点滅、CYD を止めると遅い点滅になる（[Status LED](#status-led)）
+- [ ] 電源を入れて問い合わせが来る前に、LED が点灯したままになる（消えているなら極性が逆。`App/pad_app.c` の `LED_ACTIVE_HIGH` を 0 にする）
+- [ ] ファームが動いている間に SWD のデバッガーをつなぎ、`pad_app_stats` を読める（メインループは `__WFI()` で寝ている）
+- [ ] 2 m のケーブルで数分動かしても、`pad_app_stats` の `uart_errors` と `dropped` が 0 のまま
 - [ ] CYD とのケーブルを抜いたパッドが、RX のノイズで誤動作しない（LED が遅い点滅のまま）
 - [ ] パッドを挿し直したとき（3.3V も一緒につながる）に、CYD がリセットしない（突入電流で電圧が下がらない）
 - [ ] 動かしている途中でパッドを抜くと、押していたボタンが残らない（`held` が 0 になる）。挿し直すと、約 1 秒で復帰し、ログに出る

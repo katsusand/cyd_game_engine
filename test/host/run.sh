@@ -78,4 +78,19 @@ PLAT="${PROJECT_ROOT}/components/platform"
     -o "${BUILD_DIR}/test_cyd_buttons_i2c_logic"
 run_case "cyd_buttons_i2c logic" "${BUILD_DIR}/test_cyd_buttons_i2c_logic"
 
+# pad_proto: UART pad packet codec, button map, host parsers, pad command handling
+"${CC}" "${CFLAGS[@]}" -I"${PLAT}/pad_proto/include" \
+    -I"${ENGINE}/ge_gfx/include" -I"${ENGINE}/ge_core/include" \
+    "${PLAT}/pad_proto/pad_proto.c" "${SCRIPT_DIR}/test_pad_proto.c" \
+    -o "${BUILD_DIR}/test_pad_proto"
+run_case "pad_proto" "${BUILD_DIR}/test_pad_proto"
+
+# cyd_pad_uart: shared state, connect/disconnect, retry timing, counters
+"${CC}" "${CFLAGS[@]}" -I"${PLAT}/cyd_pad_uart/include" -I"${PLAT}/pad_proto/include" \
+    -I"${ENGINE}/ge_gfx/include" -I"${ENGINE}/ge_core/include" \
+    "${PLAT}/pad_proto/pad_proto.c" "${PLAT}/cyd_pad_uart/cyd_pad_uart_logic.c" \
+    "${SCRIPT_DIR}/test_cyd_pad_uart_logic.c" \
+    -o "${BUILD_DIR}/test_cyd_pad_uart_logic"
+run_case "cyd_pad_uart logic" "${BUILD_DIR}/test_cyd_pad_uart_logic"
+
 exit "${status}"

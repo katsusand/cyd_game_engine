@@ -250,8 +250,8 @@ cyd_game_engine/
       ge_port_cyd/      ge_core の ge_platform_t を CYD で実装したもの
       xpt2046_softspi/  タッチの読み取り
       cyd_buttons_i2c/  I2C エキスパンダーの外付けボタン（PCF8574、TCA9555、MCP23017）
-      cyd_pad_uart/     UART パッドの CYD 側（予定、M2b）
-      pad_proto/        UART パッドのパケット処理。純粋な C で、STM32 のファームと共有する（予定、M2b）
+      cyd_pad_uart/     UART パッドの CYD 側（入力タスク、M2b）
+      pad_proto/        UART パッドのパケット処理。純粋な C で、STM32 のファームと共有する（M2b）
       cyd_speaker/      LEDC の矩形波
       cyd_status_led/   RGB LED
       lovyangfx_wrapper/
@@ -267,7 +267,7 @@ cyd_game_engine/
   games/
     <name>/        ゲームごとのコードとアセット
   controller/
-    stm32c011/     UART パッドのファーム。CubeMX のプロジェクトはユーザーが作った。アプリは予定（M2b。uart_pad.md）
+    stm32c011/     UART パッドのファーム。CubeMX のプロジェクトはユーザーが作った。アプリは App/pad_app.c（M2b。uart_pad.md）
   main/            どのゲームを起動するかを選ぶ（menuconfig の Game app）
   third_party/
     lovyangfx_upstream/  git submodule
@@ -323,7 +323,7 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 | M0 | リポジトリの骨組み、`cyd_lcd`、帯の DMA 転送 | 実機で全画面を何 fps で送れるか測る（40MHz、80MHz、DMA の有無）。空きヒープを測る。手順と結果は [m0_benchmark.md](m0_benchmark.md) |
 | M1 | `ge_gfx`（BG、スプライト、テキスト）、`ge_core`、シミュレーター | シミュレーターと実機で同じデモが動く。host テストで合成結果を確かめる。詳細は [ge_gfx.md](ge_gfx.md)、[ge_core.md](ge_core.md)、[sim.md](sim.md) |
 | M2 | `ge_input`（タッチパッド、BOOT、I2C エキスパンダー、タッチ補正） | 実機で外付けボタンを読める。コードは完了（2026-12-07）、実機の確認はこれから。手順は [ge_input.md](ge_input.md#device-checklist)。I2C エキスパンダーの実機確認は M2b の後に回す |
-| M2b | UART パッド（`pad_proto`、`cyd_pad_uart`、STM32C011 のファーム） | 実機で UART パッドのボタンを読める。手順は [uart_pad.md](uart_pad.md#device-checklist) |
+| M2b | UART パッド（`pad_proto`、`cyd_pad_uart`、STM32C011 のファーム） | 実機で UART パッドのボタンを読める。CYD 側（`pad_proto`、`cyd_pad_uart`）と STM32 のファーム（`controller/stm32c011/App/pad_app.c`）のコードは完了（2026-12-08）、実機の確認はこれから。手順は [uart_pad.md](uart_pad.md#device-checklist) |
 | M3 | `ge_audio` | 効果音を鳴らせる。BGM の方式を決める |
 | M4 | サンプルゲーム | 固定画面シューター、横スクロール、RPG の会話デモがそれぞれ動く |
 

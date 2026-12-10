@@ -1,0 +1,46 @@
+menu "CYD UART pad"
+
+    config CYD_PAD_UART_ENABLED
+        bool "UART pad (STM32C011, JVS-like protocol)"
+        default n
+        help
+            External controller on a ~2 m cable, polled by an input task on
+            core 0 (docs/uart_pad.md). Uses the same default GPIOs (27, 22)
+            as the I2C buttons: enabling both on the same pins fails the build.
+
+    config CYD_PAD_UART_PORT
+        int "UART port number"
+        default 1
+        range 1 2
+        depends on CYD_PAD_UART_ENABLED
+        help
+            UART0 is the console, so 1 or 2.
+
+    config CYD_PAD_UART_TX_GPIO
+        int "TX GPIO (to pad RX)"
+        default 27
+        range 0 33
+        depends on CYD_PAD_UART_ENABLED
+
+    config CYD_PAD_UART_RX_GPIO
+        int "RX GPIO (from pad TX)"
+        default 22
+        range 0 39
+        depends on CYD_PAD_UART_ENABLED
+
+    config CYD_PAD_UART_BAUD
+        int "Baud rate"
+        default 115200
+        range 9600 1000000
+        depends on CYD_PAD_UART_ENABLED
+
+    config CYD_PAD_UART_POLL_MS
+        int "Poll period (ms)"
+        default 4
+        range 2 20
+        depends on CYD_PAD_UART_ENABLED
+        help
+            Period of the switch read. Above 5 ms a tap shorter than the
+            pad's 5 ms debounce lock-out can be missed.
+
+endmenu
