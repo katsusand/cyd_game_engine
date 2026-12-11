@@ -2,7 +2,7 @@
 
 ## Overview
 
-音の設計です。M3 で作ります。**この文書の内容はまだ実装していません**（エンジンの `ge_audio`、CYD 側の送信、シンセのファームは、これから作ります）。
+音の設計です。M3 で作ります。**シンセ側は実装済みです**（pico_synthesizer、ブランチ `synth-core-refactor`）。**CYD 側（エンジンの `ge_audio`、`cyd_pad_uart` の送信、`asset_conv`、シミュレーター）は、M3 でこれから作ります**。
 
 CYD の外に自作のシンセ（pico_synthesizer、XIAO RP2040。旋律用 8 音と PCM 8 音）を置き、CYD から UART で MIDI のメッセージを送って鳴らします。CYD の空きピンは CN1 の GPIO27 と GPIO22 だけで、UART パッド（[uart_pad.md](uart_pad.md)）が使っています。そこで **CYD の TX（GPIO27）1 本を、パッドとシンセの両方の RX に分けてつなぎ**、パッドの JVS 風のパケットに、シンセあて（アドレス 0x10）のパケットを混ぜて送ります。シンセは受けるだけで、何も送り返しません。
 
@@ -29,15 +29,18 @@ CYD の外に自作のシンセ（pico_synthesizer、XIAO RP2040。旋律用 8 �
 
 | 項目 | 内容 |
 | --- | --- |
-| 音源 | 外付けの自作シンセ（pico_synthesizer、XIAO RP2040）を改造して使う。旋律用 8 音と PCM（IMA ADPCM）8 音 |
+| 音源 | 外付けの自作シンセ（pico_synthesizer、XIAO RP2040）を使う（実装済み）。旋律用 8 音と PCM（IMA ADPCM）8 音 |
 | 効果音 | 合成の層を最大 2 つと PCM を最大 1 つ重ねた定義を、シンセに登録しておく。旋律用は最大 2 音を BGM から奪い、PCM は専用の 1 音を使う |
 | 線 | パッドと同じ UART1（115200 bps 8N1）の TX を共有する。シンセへの帰りの線はない |
 | 形式 | JVS 風のパケット（[uart_pad.md](uart_pad.md#packet-format)）。DST 0x10、中身は MIDI のバイト列 |
 | タイミング | 入力タスクの問い合わせの周期（4 ms）で進める。BGM のテンポはフレームと無関係。効果音は tick の終わりから最大 4 ms と送信の時間 |
 | シミュレーター | 音は鳴らさない。送るはずのバイト列をログに出し、`--export` でファイルに書く |
 | CYD のスピーカー | 使わない（GPIO26 と基板のアンプ） |
+| 譲ってよいチャンネル | CC 80（値 64 以上で、効果音に音を譲ってよい。既定は譲らない）。曲の始めに 1 回送る |
+| 制御の周期 | 2 ms（効果音の変調の 1 ステップ。DMA のバッファ 64 フレームごと） |
+| シンセの RX のピン | XIAO の D7（GPIO1、UART0 の RX） |
 
-English supplement: the synth (pico_synthesizer on an XIAO RP2040: 8 melodic voices plus 8 ADPCM PCM voices) listens on the same CYD UART1 TX line as the UART pad. The synth is node 0x10 in the JVS-like framing, receives only, and never transmits. Sound runs on the input task's 4 ms poll clock: the BGM sequencer lives in the input task, and the game only sends commands, flushed once per tick. Sound effects are predefined in the synth and fired by a single Note On; the synth steals and restores BGM voices for them.
+English supplement: the synth side is implemented (pico_synthesizer, branch synth-core-refactor); the CYD side (ge_audio, sending in cyd_pad_uart, asset_conv, the simulator) is still to be built in M3. Decided: yieldable channels use CC 80, the synth control period is 2 ms, and the synth RX pin is XIAO D7 (GPIO1, UART0 RX). The synth (pico_synthesizer on an XIAO RP2040: 8 melodic voices plus 8 ADPCM PCM voices) listens on the same CYD UART1 TX line as the UART pad. The synth is node 0x10 in the JVS-like framing, receives only, and never transmits. Sound runs on the input task's 4 ms poll clock: the BGM sequencer lives in the input task, and the game only sends commands, flushed once per tick. Sound effects are predefined in the synth and fired by a single Note On; the synth steals and restores BGM voices for them.
 
 ### Why Not The CYD Speaker
 
@@ -80,9 +83,9 @@ E0 | 10 | LEN | CMD | ... | SUM
 - パッドは DST が 0x01 と 0xFF のパケットだけを受ける（`pad_proto_pad_accepts()`）ので、シンセあてのパケットは無視します。パッドのファームは、自分あてでないパケットの受信エラー（SUM、あふれ）にも応答しない（STATUS `03`、`04` を返すと、CYD の RX に頼んでいない応答が来るため。[uart_pad.md](uart_pad.md#response)、`controller/stm32c011/App/pad_app.c`）
 - 1 つのパケットの DATA（CMD を含む）は 32 byte 以下にする（`PAD_PROTO_MAX_DATA`）。パッドの受信の状態機械があふれないように、シンセあてでもこの大きさを守ります
 - MIDI の `E0`（Pitch Bend）と `D0`（Channel Pressure）は、パケットの中ではエスケープされて `D0 DF`、`D0 CF` になる。シンセは元に戻してから MIDI として解釈する
-- シンセのファームは、パケットの解析に `pad_proto` の decoder（`pad_proto_decoder_feed()`）を使える
+- シンセは、パケットの解析に自前の decoder（`cyd_packet`）を使う。パケットの形（エスケープ、LEN、SUM）は `pad_proto` と同じ
 
-English supplement: same framing as the pad. The synth accepts DST 0x10 only and ignores broadcast, because the host broadcasts F0 D9 about once a second while the pad is disconnected. DATA stays within PAD_PROTO_MAX_DATA (32) so the pad's decoder never overflows on synth packets.
+English supplement: same framing as the pad; the synth parses it with its own decoder (cyd_packet) using the same framing. The synth accepts DST 0x10 only and ignores broadcast, because the host broadcasts F0 D9 about once a second while the pad is disconnected. DATA stays within PAD_PROTO_MAX_DATA (32) so the pad's decoder never overflows on synth packets.
 
 ### Example
 
@@ -102,10 +105,11 @@ E0 10 05 70 90 3C 64 B5
 | DATA | 名前 | 内容 |
 | --- | --- | --- |
 | `70 midi...` | MIDI | MIDI のバイト列（1〜31 byte）。メッセージをパケットの境目で分けない |
-| `71` | 初期化 | 全部の音を止め、シンセの状態（音色、音量、ピッチベンド、ランニングステータス）を起動時に戻す。効果音の定義は消さない |
-| `72 slot offset bytes...` | 効果音の定義 | 効果音 `slot` の定義の `offset` byte 目から書き込む（[SE Definition](#se-definition)） |
+| `71` | 初期化 | 全部の音を止め、シンセの状態（音色、音量、ピッチベンド、ランニングステータス）を起動時に戻す。鳴っている効果音（PCM を含む）も止める。ch 15、16 の CC 7、11 を 127 に戻し、全チャンネルを譲らない（CC 80 = 0）に戻す。効果音の定義は消さない |
+| `72 slot offset bytes...` | 効果音の定義 | 効果音 `slot` の定義の `offset` byte 目から書き込む（[SE Definition](#se-definition)）。slot が 63 を超える、`offset + bytes` が 48 を超える、bytes が空のときは、パケットをまるごと捨てる |
 | `73` | （予約） | 後で PCM のデータを CYD から送るときに使う。今は作らない（[PCM](#pcm)） |
 
+- 同じデータを 2 回書いても害はない。だから `72` は「2 回送る」のままにする
 - 知らないコマンドのパケットは、まるごと捨てる（応答はしない）
 - ランニングステータスは、1 つのパケットの中でだけ使える。シンセはパケットの始まりでランニングステータスを消す（パケットを取りこぼしても、次のパケットが正しく読めるように）。CYD は使わなくてもよい
 
@@ -117,16 +121,46 @@ E0 10 05 70 90 3C 64 B5
 | --- | --- | --- |
 | Note Off | `8n kk vv` | 音を止める |
 | Note On | `9n kk vv` | 音を鳴らす。`vv` = 0 は Note Off と同じ |
-| Control Change | `Bn cc vv` | 7 音量、11 エクスプレッション、120 All Sound Off、123 All Notes Off |
-| Program Change | `Cn pp` | 音色を選ぶ |
+| Control Change | `Bn cc vv` | 7 音量、11 エクスプレッション、80 譲ってよいチャンネル（[Channels](#channels)）、120 All Sound Off、123 All Notes Off |
+| Program Change | `Cn pp` | 音色を選ぶ（下の表） |
 | Pitch Bend | `En ll mm` | |
 
 - SysEx（`F0`..`F7`）とリアルタイム（`F8`..`FF`）は送らない
-- 音色の一覧と音の割り当ての細部はシンセの設計で決める。エンジンから見える約束は、この表と下のチャンネルの役割です
+- 音色の一覧は下のとおり。細部は pico_synthesizer の `docs/midi.md` にある
+
+#### Program
+
+| Program | 波形 | エンベロープ |
+| ---: | --- | --- |
+| 0〜9 | 波形 0〜9 | 持続音（A 20 ms、D 180 ms、S 70%、R 300 ms） |
+| 10〜19 | 波形 0〜9 | はじく音（A 2 ms、D 250 ms、S 0、R 80 ms） |
+| 20、21 | 波形 10（デューティ比を変えられるパルス。BGM では 50% で固定） | 20 持続音、21 はじく音 |
+| 22〜31 | 波形 11〜15 | 偶数が持続音、奇数がはじく音（22 と 23 が波形 11、…、30 と 31 が波形 15） |
+| 32 以上 | Program 0 と同じ | |
+
+- Program の番号は曲のデータが使うので、0〜19 は動かさない。新しい音色は末尾に足す
+- 波形の番号は [SE Definition](#se-definition) の `wave` と同じ
+
+#### Drum Notes
+
+ch 10 のノート番号です（pico_synthesizer の `docs/midi.md`、`docs/pcm.md`）。
+
+| ノート | 音 |
+| ---: | --- |
+| 36 | BASS_DRUM |
+| 37 | RIMSHOT |
+| 38 | SNARE |
+| 42 | HIHAT_CLOSE |
+| 45 | TOM_L |
+| 46 | HIHAT_OPEN |
+| 47 | TOM_M |
+| 50 | TOM_H |
+
+English supplement: the engine sends Note Off/On, CC 7, 11, 80, 120, 123, Program Change and Pitch Bend. Programs 0-9 are waves 0-9 sustained, 10-19 are waves 0-9 plucked, 20/21 are the variable-duty pulse (fixed 50% in BGM), 22-31 are waves 11-15 (even = sustained, odd = plucked), 32+ falls back to Program 0. Programs 0-19 never move; new ones are appended. Drum notes on ch 10: 36 bass drum, 37 rimshot, 38 snare, 42 closed hat, 45 low tom, 46 open hat, 47 mid tom, 50 high tom.
 
 ### Channels
 
-チャンネルの役割です。ch 15 と ch 16 の番号は仮で、効果音を実装するときに確定します。
+チャンネルの役割です。ch 15 と ch 16 の番号は確定しています。
 
 | チャンネル | 役割 |
 | --- | --- |
@@ -135,8 +169,13 @@ E0 10 05 70 90 3C 64 B5
 | ch 15 | 音程を変える効果音。Program Change で slot を選び、ノート番号で音程をずらす（ノート 60 なら定義のまま） |
 | ch 16 | 効果音。ノート番号 = slot、ベロシティ = 音量 |
 
-- 効果音のチャンネルの Note Off は要らない（効果音は定義の長さで終わる）。送っても無視される
-- BGM のチャンネルのうち、効果音に音を譲ってよいもの（ディレイ、ハモり、伴奏）を、曲ごとにシンセに伝える。伝え方（CC か、独自のコマンドか）は未定です（[Voice Allocation](#voice-allocation)）
+- ch 15 と ch 16 の Note Off（ベロシティ 0 の Note On も）は要らない（効果音は定義の長さで終わる）。送っても無視される
+- ch 15 と ch 16 の Note On は、旋律の音としては鳴らさない
+- ch 15 の Program Change は、次の Note On の slot になる（既定は 0）。63 を超える値や、定義のない slot は、何も鳴らさない
+- ch 15 と ch 16 の CC 7（音量）と CC 11（エクスプレッション）は、効果音の音量になる。`ge_audio_volume` の効果音の音量は、これで送る。値は、その後に鳴らす効果音から効く（鳴っている効果音は変わらない）。既定は 127。`71` で戻る
+- BGM のチャンネルのうち、効果音に音を譲ってよいもの（ディレイ、ハモり、伴奏）は、**CC 80** で曲ごとに伝える。値が 64 以上なら効果音に奪われてよく、既定は譲らない。曲の始めに 1 回送る。`71` で全チャンネルが譲らないに戻り、CC 121（Reset All Controllers）では戻らない（[Voice Allocation](#voice-allocation)）
+
+English supplement: ch 15/16 numbers are final. Their Note Off is ignored and their Note On never plays a melodic note. ch 15 Program Change selects the slot for the next Note On (default 0); a value above 63 or an undefined slot plays nothing. CC 7/11 on ch 15/16 set the SE volume (this is how ge_audio_volume's SE level is sent) and apply to SEs started afterwards. Yielding is CC 80 (value >= 64 = may yield to SEs, default not), sent once at song start; command 71 resets it, CC 121 does not.
 
 ## Sound Effects
 
@@ -153,77 +192,123 @@ English supplement: sound effects are parameter-defined patches stored in the sy
 - slot は 64 個（0〜63）。定義はシンセの RAM に置き、電源を切ると消える
 - CYD は起動時とシーンの切り替えのときに `72` で定義を送る。帰りの線がなく届いたかを確かめられないので、同じ定義を 2 回送る
 - 1 つの定義は 48 byte。`72` の 1 パケットには入らないので、`offset` で分けて送る（エスケープした後でパケットが 32 byte 以下になるように分ける）
-- 定義は `tools/asset_conv` でゲームのアセットから作る
+- 定義は `tools/asset_conv` でゲームのアセットから作る。bank の出力は、1 slot 48 byte のバイナリを slot 順に並べたもの（slot i は `i * 48` byte 目）。pico_synthesizer の `render_wav --se-bank` が読む形と同じです
 
-以下の項目と単位は叩き台です。シンセの実装のときに確定します。
+定義の形は確定しています。48 byte、リトルエンディアンで、次のように並びます（シンセの実装は pico_synthesizer の `docs/game-sound.md` の 5 章）。
+
+| offset | 大きさ | 内容 |
+| ---: | ---: | --- |
+| 0 | 8 | ヘッダー |
+| 8 | 20 | 層 1（合成） |
+| 28 | 20 | 層 2（合成） |
 
 ヘッダー（8 byte）:
 
 | byte | 名前 | 内容 |
 | --- | --- | --- |
-| 0 | `flags` | bit 0 層 1 を使う、bit 1 層 2 を使う、bit 2 PCM を使う |
+| 0 | `flags` | bit 0 層 1 を使う、bit 1 層 2 を使う、bit 2 PCM を使う。下位 3 bit がすべて 0 の slot は「定義なし」で、鳴らさない |
 | 1 | `priority` | 効果音どうしで音を取り合うときの優先度（大きいほど強い） |
-| 2 | `volume` | 全体の音量。ベロシティを掛ける |
-| 3 | `layer2_delay` | 層 2 を鳴らし始めるまでの時間（2 ms 単位） |
+| 2 | `volume` | 全体の音量（0〜255、255 が 1.0） |
+| 3 | `layer2_delay` | 層 2 を鳴らし始めるまでの時間（2 ms 単位、0 = 同時）。層 2 のボイスは、効果音を鳴らし始めるときに取っておく |
 | 4 | `pcm_id` | PCM のサンプルの番号（[PCM](#pcm)） |
-| 5 | `pcm_volume` | PCM の音量 |
+| 5 | `pcm_volume` | PCM の音量（0〜255） |
 | 6-7 | 予約 | 0 |
 
 合成の層（20 byte、2 つ）:
 
 | byte | 名前 | 型 | 内容 |
 | --- | --- | --- | --- |
-| 0 | `wave` | u8 | 波形。0 サイン、1〜3 パルス（1/2、1/4、1/8）、4 三角、5〜6 ノコギリ、7 ホワイトノイズ、8 PSG 風ノイズ（長周期）、9 PSG 風ノイズ（短周期）、10 デューティ比を変えられるパルス（シンセの既存の番号に 10 を足す） |
-| 1 | `volume` | u8 | 層の音量 |
-| 2-3 | `pitch` | u16 | 鳴り始めの音程（MIDI のノート × 256、1/256 半音）。ノイズではノイズの細かさ |
-| 4-5 | `slide` | s16 | 音程の変化（1/256 半音 / ms） |
-| 6 | `slide_accel` | s8 | `slide` の変化 |
-| 7 | `vib_depth` | u8 | ビブラートの深さ（1/16 半音） |
-| 8 | `vib_rate` | u8 | ビブラートの速さ（0.25 Hz 単位） |
-| 9 | `arp_step` | s8 | アルペジオの飛び幅（半音） |
-| 10 | `arp_time` | u8 | 飛ぶまでの時間（4 ms 単位、0 = 飛ばない） |
-| 11 | `duty` | u8 | `wave` 10 のデューティ比 |
-| 12 | `duty_sweep` | s8 | デューティ比の変化 |
-| 13 | `attack` | u8 | アタック（1 ms 単位） |
+| 0 | `wave` | u8 | 波形（下の表）。範囲外は 0（サイン）として鳴らす |
+| 1 | `volume` | u8 | 層の音量（0〜255、255 が 1.0） |
+| 2-3 | `pitch` | u16 | 鳴り始めの音程（MIDI のノート × 256、1/256 半音）。周波数にするときはノート 0〜127 に収める。ch 15 では `(ノート - 60) × 256` を足す。PSG 風ノイズではノイズの細かさ、ホワイトノイズでは使わない |
+| 4-5 | `slide` | s16 | 音程の変化（1/256 半音 / ms）。2 ms ごとに `pitch += slide × 2` |
+| 6 | `slide_accel` | s8 | 2 ms ごとに `slide` に足す（`pitch` を進めた後）。`slide` は -32768〜32767 に収める |
+| 7 | `vib_depth` | u8 | ビブラートの深さ（ピークの値、1/16 半音） |
+| 8 | `vib_rate` | u8 | ビブラートの速さ（0.25 Hz 単位、サイン波） |
+| 9 | `arp_step` | s8 | アルペジオの飛び幅（半音）。1 回だけ飛ぶ |
+| 10 | `arp_time` | u8 | 鳴らし始めてから飛ぶまでの時間（4 ms 単位、0 = 飛ばない） |
+| 11 | `duty` | u8 | `wave` 10 のデューティ比（128 = 50%） |
+| 12 | `duty_sweep` | s8 | 2 ms ごとに `duty` に足す。1〜255 に収める |
+| 13 | `attack` | u8 | アタック（1 ms 単位）。0 から最大まで直線で上がる |
 | 14 | `hold` | u8 | 最大の音量を保つ時間（4 ms 単位） |
-| 15 | `decay` | u8 | 減衰して消えるまでの時間（8 ms 単位） |
-| 16 | `punch` | u8 | 鳴り始めだけ音量を上げる量 |
-| 17 | `repeat` | u8 | 音程とアルペジオを最初に戻す間隔（4 ms 単位、0 = 戻さない） |
-| 18 | `lpf` | u8 | ローパスフィルターの周波数（0 = なし） |
-| 19 | `lpf_sweep` | s8 | フィルターの変化 |
+| 15 | `decay` | u8 | 最大から 0 まで直線で下がる時間（8 ms 単位） |
+| 16 | `punch` | u8 | ホールドの始めに `punch / 256` を足した音量から始め、ホールドの終わりまでに 0 へ戻る |
+| 17 | `repeat` | u8 | `pitch`、`slide`、アルペジオだけを最初に戻す間隔（4 ms 単位、0 = 戻さない） |
+| 18 | `lpf` | u8 | 1 ポールのローパスフィルター。1 が約 60 Hz から 255 が約 16 kHz まで指数的（0 = なし） |
+| 19 | `lpf_sweep` | s8 | 2 ms ごとに `lpf` に足す。1〜255 に収める |
 
-- シンセの中の制御の周期は 2 ms（DMA のバッファ 64 フレームごと）から始める。スイープの段差が聞こえたら 1 ms にする
-- ch 15 では、ノート番号と 60 の差を `pitch` に足す
+波形の番号:
+
+| wave | 内容 |
+| ---: | --- |
+| 0 | サイン |
+| 1〜3 | パルス（1/2、1/4、1/8） |
+| 4 | 三角 |
+| 5〜6 | ノコギリ |
+| 7 | ホワイトノイズ |
+| 8 | PSG 風ノイズ（長周期） |
+| 9 | PSG 風ノイズ（短周期） |
+| 10 | デューティ比を変えられるパルス |
+| 11 | organ（オルガン風） |
+| 12 | bright（高調波を抑えたノコギリ） |
+| 13 | hollow（奇数次だけの、こもった矩形） |
+| 14 | bell（金属的） |
+| 15 | pulse25（帯域を制限した 1/4 パルス） |
+
+- 11 以上はシンセの波形テーブルです。波形は pico_synthesizer の `tools/wavetables.spec` で足す（手順は `docs/wavetables.md`）。足したら、この表（と asset_conv の波形の一覧）にも同じ番号を足す
+- 音量は、ヘッダー `volume` × 層 `volume` × ベロシティ × CC 7 × CC 11（それぞれ 255、127 を 1.0 とする）。鳴らし始めるときに 1 回だけ決め、その後の CC 7、11 は届かない
+- エンベロープ（AHD）の長さは `attack × 1 ms + hold × 4 ms + decay × 8 ms`。終わるとボイスが空く。Note Off では変わらない。`punch` は `hold` が 0 だと効かない
+- シンセの中の制御の周期は 2 ms（DMA のバッファ 64 フレームごと）で確定。スイープの段差が聞こえるようになったら、1 ms にする道を残す
+- ch 15 では、ノート番号と 60 の差を `pitch` に足す。PCM には掛けない
+
+English supplement: the definition is final: 48 bytes little endian (header at 0, layer 1 at 8, layer 2 at 28). flags low 3 bits all 0 means an undefined slot. wave 10 is a variable-duty pulse; 11-15 are wavetables (organ, bright, hollow, bell, pulse25); out-of-range plays as 0 (sine). New waves are added in pico_synthesizer's tools/wavetables.spec and their numbers must be added here. Modulation runs every 2 ms (pitch += slide*2, slide += slide_accel, duty/lpf sweeps clamped to 1..255); vibrato is a sine of peak 1/16 semitone per depth step at 0.25 Hz per rate step; the arpeggio jumps once; repeat resets only pitch, slide and arpeggio; the AHD envelope is linear and frees the voice at its end; gain = header volume x layer volume x velocity x CC7 x CC11 (255 / 127 = 1.0). The 2 ms control period is final (1 ms stays an option if steps become audible). asset_conv writes the SE bank as 48 bytes x slot (slot i at i*48), the same file render_wav --se-bank reads.
 
 ### Voice Allocation
 
-旋律用 8 音と PCM 8 音を、BGM と効果音で次のように分けます。
+旋律用 8 音と PCM 8 音を、BGM と効果音で次のように分けます。この動きはシンセに実装済みです（pico_synthesizer の `docs/game-sound.md` の 4 章）。
 
 | 種類 | BGM | 効果音 |
 | --- | --- | --- |
 | 旋律用 8 音 | 効果音が鳴っていない間は 8 音すべて。鳴っている間も 6 音以上は残る | 最大 2 音。BGM の譲ってよいチャンネルの音から奪い、終わったら返す |
 | PCM 8 音 | 7 音（ch 10 のドラム） | 専用の 1 音 |
 
-- 効果音が音を取る順: 空いている音、BGM の譲ってよいチャンネルの音。メロディなど譲らないチャンネルの音は奪わない
+- 効果音が音を取る順: 空いている音、BGM の譲ってよいチャンネル（CC 80）の音。メロディなど譲らないチャンネルの音は奪わない
 - 効果音用の枠（旋律用 2 音、PCM 1 音）が埋まっているときは、`priority` の高い方が勝つ。同じなら新しい方が勝つ
-- 同じ slot を続けて鳴らしたら、前の音を止めて鳴らし直す
-- 2 層の効果音で 1 音しか取れないときは、層 1 だけを鳴らす
+- 効果音どうしで負けた方は、層ごとではなく、効果音をまるごと止める
+- 同じ slot を続けて鳴らしたら、前の音を止めて、前の音のボイスをそのまま使って鳴らし直す
+- 2 層の効果音で 1 音しか取れないときは、層 1 だけを鳴らす。層 2 のボイスは、効果音を鳴らし始めるときに取っておく（`layer2_delay` で待つ間に BGM の音が戻らないように）
+- PCM の専用ボイスを `priority` で取れなかったときは、PCM の部分だけ鳴らさない（合成の層は鳴らす）
+- PCM だけの定義（合成の層がない）も鳴る。旋律用のボイスは取らない
+- 効果音は同時に最大 3 つ（旋律用のボイスを持つもの 2 つと、PCM だけのもの 1 つ）
 
 奪われた BGM の音の扱い:
 
-- シンセは、Note On から Note Off までの音（論理的な音）を 8 より多く持ち、優先度の高いものから実際の 8 音に割り当てる
-- 奪われた音は鳴らさずに時間だけ進める（エンベロープも進める）。効果音が終わって音が空き、まだ Note Off が来ていなければ、その時点のエンベロープの位置から数 ms で音量を上げて戻す。アタックからはやり直さない。減衰してもう消えているはずの音は戻さない
+- シンセは、Note On から Note Off までの音（論理的な音）を最大 24 個持ち、優先度の高いものから実際の 8 音に割り当てる。24 個を超えたら、最も古い解放中の音を捨てる。解放中の音がなければ最も古い音を捨てる
+- BGM の優先度は、押下中が解放中より高く、同じなら新しい方が高い。優先度の低い音に割り当てたボイスを、後から高い音のために取り戻すことはしない（解放中の音を途中で切ると、プチッと鳴るため）
+- 奪われた音は鳴らさずに時間だけ進める（エンベロープも進める）。効果音が終わって音が空き、まだ Note Off が来ていなければ、その時点のエンベロープの位置から 4 ms で音量を上げて戻す（フェードイン）。アタックからはやり直さない。減衰してもう消えているはずの音は戻さない
 - Note Off は「チャンネルとノート」で論理的な音を探して、その音だけを終わらせる。同じ実際の音で鳴っている効果音は止めない
 - ピッチベンドと音量はチャンネルごとに持つので、戻した音は今の値で鳴る
 - パケットを取りこぼして Note Off が届かないと、戻す処理で鳴りっぱなしの音が戻ることがある。BGM を止めるとき、曲を変えるときは CC 123 を、シーンを切り替えるときは `71` を送って片づける
 
-English supplement: the synth keeps more logical notes than its 8 voices. A BGM note stolen by a sound effect keeps running silently (envelope included) and is faded back in at its current envelope position when a voice frees up, if its Note Off has not arrived. Note Off matches logical notes by channel and note, never the effect now on that voice.
+English supplement: implemented in the synth. It keeps up to 24 logical notes (overflow drops the oldest released note, else the oldest) on 8 voices; BGM priority is held over released, then newer, and a voice already given to a lower-priority note is never taken back. A BGM note stolen by a sound effect keeps running silently (envelope included) and is faded back in over 4 ms at its current envelope position when a voice frees up, if its Note Off has not arrived. Note Off matches logical notes by channel and note, never the effect now on that voice. SE vs SE: the weaker SE is stopped as a whole, not per layer; a same-slot retrigger reuses its voices; if the SE PCM voice is lost on priority, only the PCM part is skipped; PCM-only definitions play; at most 3 SE instances run (2 with melodic voices plus 1 PCM-only).
 
 ### PCM
 
-- PCM（16 kHz、4 bit の IMA ADPCM）の領域は全体で 64 KB。ドラム（今は約 9 KB）と効果音で分け合う。効果音には約 55 KB、16 kHz で合計約 7 秒
-- 最初は、シンセのファームに焼いたプリセットだけを使う。効果音の定義は `pcm_id` で番号を指す
-- 今のシンセは 1 つのサンプルが最大 200 ms なので、64 KB の中なら自由な長さにできるように直す
+- PCM（16 kHz、4 bit の IMA ADPCM）の領域は全体で 64 KB。ドラムと効果音で分け合う。今は約 23 KB を使っている。長さの上限（200 ms）はなくした。64 KB の中なら、サンプルは自由な長さにできる
+- 今は、シンセのファームに焼いたプリセットだけを使う。効果音の定義は `pcm_id` で番号を指す
+- PCM はワンショットで、ループしない。ch 15 のノート番号は PCM の音程を変えない
+- 足したサンプルは、シンセの生成ツールが短い窓の RMS で音量をそろえる（[Volume](#volume)）
+
+| pcm_id | 名前 | 長さ |
+| ---: | --- | ---: |
+| 0〜7 | ドラム（BASS_DRUM、SNARE、RIMSHOT、TOM_L、TOM_M、TOM_H、HIHAT_CLOSE、HIHAT_OPEN。ch 10 のノートは [Drum Notes](#drum-notes)） | 70〜200 ms |
+| 8 | EXPLOSION | 600 ms |
+| 9 | HIT | 120 ms |
+| 10 | COIN | 300 ms |
+| 11 | ZAP | 200 ms |
+| 12 | POWERUP | 500 ms |
+
+- サンプルの表の細部と足し方は、pico_synthesizer の `docs/pcm.md`
 - 後で、PCM のデータを送り込む仕組みを足すかもしれない。案は 2 つ: USB で Mac からシンセの flash に書く（開発とインストール用）、CYD から `73` で RAM の 64 KB に送る（約 6.7 KB/s。範囲の記録、CRC、2 回送る）。今は作らない
 
 ## Timing
@@ -294,6 +379,17 @@ English supplement: each poll cycle sends the 7-byte switch read first, then at 
 | 効果音（ゲームの出来事から） | tick の終わりまで + 最大 1 周期（4 ms）+ 送信（最大 2.8 ms）+ シンセの制御の周期（2 ms） |
 | BGM | テンポはフレームと無関係。音符の時刻の揺れは最大 1 周期（4 ms）。和音が 27 byte を超えると、残りは 4 ms ずつ遅れる |
 
+## Volume
+
+どの種類の音も、同じ音量の設定で同じくらいの大きさに聞こえるように、シンセ側で基準のレベルを決めてあります（pico_synthesizer の `docs/game-sound.md` の 10 章）。
+
+- 基準: サイン波の旋律のボイス 1 つ、ベロシティ 127、CC 7 と CC 11 が 127 で、約 -19 dBFS
+- ドラム、PCM、効果音は、基準の約 ±3 dB 以内にそろえてある
+- 出力にはシンセのソフトリミッターがあり、音が重なって大きくなりすぎても守る。CYD 側でクリップを気にして音量を下げなくてよい
+- ただし、旋律 8 音をベロシティ最大で同時に鳴らすとリミッターが働く（音が少し潰れる）。BGM を作るときは、ベロシティと同時に鳴らす音の数を控えめにする
+
+English supplement: the synth fixes a reference level (one sine voice, velocity 127, CC 7/11 = 127, about -19 dBFS) and keeps drums, PCM and SEs within about +-3 dB of it. A soft limiter protects the output, so the CYD need not worry about clipping; 8 melodic voices at full velocity will engage the limiter, so keep BGM velocities moderate.
+
 ## Engine API
 
 `components/engine/ge_audio/` に置きます。純粋な C で、ESP-IDF のヘッダーを使いません（host テストとシミュレーターで動かすため）。ゲームのタスクで使う側（`ge_audio`）と、入力タスクで動く側（`ge_audio_player`）に分けます。2 つの間は命令のバイト列だけでつながり、状態を共有しません。名前と形は実装のときに決めます。案:
@@ -350,11 +446,19 @@ UART1 と入力タスクの持ち主は `cyd_pad_uart` のままにし、その�
   t 300: 80 3C 00 C1 05
   ```
 
-- 後で鳴らしたくなったら、pico_synthesizer の合成の部分（`src/synth/`、`src/input/`。Pico SDK に依存しない C）を組み込んで、SDL のオーディオで鳴らす。効果音のパラメーターを Mac で調整する道具にもなる。どう共有するか（submodule かコピーか）は、そのときに決める。今は作らない
+- 音を聞く道具は、一部できている。pico_synthesizer の `tools/render_wav` が、`sound.txt` を 32 kHz、16 bit の WAV にする（pico_synthesizer の `docs/render-wav.md`）。効果音の定義の bank は `--se-bank` で別に渡すこともできる
+- `sound.txt` の形（`render_wav` との約束）:
+  - 時刻（ms）は減らない（同じ時刻は続けてよい）
+  - 最初のバイトが `0x80` 以上の行は MIDI。ランニングステータスは、その行の中だけで有効
+  - 最初のバイトが `0x70`〜`0x72` の行は、パケットの DATA そのもの。`71` と `72` の行も書いてよい
+  - それ以外の最初のバイトは、エラー
+- SDL のオーディオで実時間に鳴らすのは、後で作る。そのときは、pico_synthesizer の `src/synth/` と `src/input/`（Pico SDK に依存しない C）を組み込み、パケットの処理は `cyd_dispatch.c` を使う。どう共有するか（submodule かコピーか）は、そのときに決める
+
+English supplement: pico_synthesizer's tools/render_wav already turns sound.txt into a WAV (an SE bank can also be passed with --se-bank). sound.txt contract: times in ms are non-decreasing; a line whose first byte is >= 0x80 is MIDI (running status only within the line); a line whose first byte is 0x70..0x72 is packet DATA, and 71/72 lines may be written. Real-time SDL playback comes later: embed src/synth/ and src/input/ and use cyd_dispatch.c for packet handling.
 
 ## Synth Requirements
 
-シンセのファームに求めることです。シンセは pico_synthesizer（XIAO RP2040、32 kHz、PCM5102A）で、CYD のパケットを受ける部分（`SYNTH_INPUT_CYD_PACKETS`、`70` と `71`）はできています。効果音と音の割り当ては、これから改造して足します。ファームの設計はそちらのリポジトリの文書で決めます。
+シンセのファームに求めることです。シンセは pico_synthesizer（XIAO RP2040、32 kHz、PCM5102A）で、**下の項目はすべて実装済みです**（ブランチ `synth-core-refactor`）。ファームの設計はそちらのリポジトリの文書（`docs/game-sound.md`）にあります。
 
 - UART 115200 bps 8N1、3.3V の TTL で受ける。RX の内部プルアップを有効にする
 - [Packet](#packet) の形で受け、DST 0x10 だけを処理する。ブロードキャストは無視する
@@ -376,7 +480,7 @@ UART1 と入力タスクの持ち主は `cyd_pad_uart` のままにし、その�
 | `components/platform/pad_proto/` | シンセあてのパケットを作る関数とアドレス 0x10 を足す（予定、M3） |
 | `components/platform/cyd_pad_uart/` | 命令のキュー、問い合わせの周期で `ge_audio_player` を進めて送る（予定、M3） |
 | `tools/asset_conv/` | SMF から BGM とジングルのイベント表（ms 単位）への変換、効果音の定義の bank（予定、M3） |
-| pico_synthesizer（別のリポジトリ） | 効果音、音の割り当て、`72`、PCM の 64 KB（予定、M3） |
+| pico_synthesizer（別のリポジトリ） | 効果音、音の割り当て、`72`、PCM の 64 KB、音量、WAV の書き出し（済） |
 | `tools/sim/` | 仮想時間で `ge_audio_player` を進め、ログと `--export` の `sound.txt` に書く（予定、M3） |
 | `test/host/` | 命令のバイト列、シーケンサーの時刻、パケットへの詰め方とあふれ方、シンセあてのパケット（予定、M3） |
 
@@ -398,3 +502,7 @@ UART1 と入力タスクの持ち主は `cyd_pad_uart` のままにし、その�
 - [ ] `CYD_PAD_UART_POLL_MS` を変えても、BGM のテンポが変わらない
 - [ ] `sound drop` の数が、ふつうの場面では 0 のまま
 - [ ] I2C ボタンを有効にしていないことを確かめてから試す（同じピンのため）
+- [ ] シンセの USB コンソールの `render_us` の `max` が、2000 us（`budget`）より十分に小さい
+- [ ] `underrun` が 0 のまま
+- [ ] `limited` と `clipped` が、ふつうの場面では 0
+- [ ] CYD をつながなくても、シンセの USB コンソールから `SE <slot>` と `PKT` で音が鳴る
