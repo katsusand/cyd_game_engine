@@ -202,15 +202,16 @@ GPIO21 は P3 に出ていますが、LCD のバックライトに使ってい�
 
 詳細は [sound.md](sound.md) です。
 
-- 外付けの自作シンセ（pico_synthesizer、XIAO RP2040。旋律用 8 音と PCM 8 音）に MIDI のメッセージを送って鳴らす。CYD の基板のスピーカー（GPIO26）は使わない
+- 外付けの自作シンセ（pico_synthesizer、XIAO RP2040。旋律用 8 音と PCM 8 音）に MIDI のメッセージを送って鳴らす。CYD の基板のスピーカー（GPIO26）は使わない。シンセ側は実装済み（2026-12-11）で、CYD 側は M3 でこれから作る
 - 線は UART パッドの TX（GPIO27）を共有する。シンセは JVS 風のパケットのアドレス 0x10 だけを受け、送り返さない
-- 音の時間は、画面の tick ではなく入力タスクの問い合わせの周期（4 ms）で進める。BGM と効果音のシーケンサーは入力タスクで動くので、処理落ちしても BGM のテンポは崩れない
+- 音の時間は、画面の tick ではなく入力タスクの問い合わせの周期（4 ms）で進める。BGM のシーケンサーは入力タスクで動くので、処理落ちしても BGM のテンポは崩れない
 - ゲームは update の中で `ge_audio` に命令（曲、効果音、音量）を出し、エンジンが tick の終わりにまとめて入力タスクに渡す。UART に書くのは入力タスクだけで、周期ごとにパッドへの問い合わせと 1 つの音のパケットを送る（パッドの応答を受ける間に TX で音を送る）
-- 効果音は、シンセに定義（合成 2 層と PCM 1 つ）を登録しておき、Note On 1 つで鳴らす。旋律用は最大 2 音を BGM の譲ってよいパートから奪い、終わったら戻す。PCM は効果音専用の 1 音を使う。この割り込みの処理はシンセが行う
+- 効果音は、シンセに定義（48 byte。合成 2 層と PCM 1 つ）を `72` で登録しておき、ch 16 の Note On 1 つで鳴らす（ch 15 は音程を変えて鳴らす）。旋律用は最大 2 音を BGM の譲ってよいチャンネル（CC 80 で曲ごとに指定）から奪い、終わったら戻す。PCM は効果音専用の 1 音を使う。この割り込みの処理はシンセが行う
+- 音量の基準とソフトリミッターはシンセにある。Mac では、シミュレーターの `sound.txt` を pico_synthesizer の `render_wav` で WAV にして聞ける
 - BGM はビルドのときに SMF から ms 単位のイベント表に変換する
 - 以前の案（LEDC の 1 音、後で DAC のミキサー）はやめた（理由は [sound.md](sound.md#why-not-the-cyd-speaker)）
 
-English supplement: sound is the self-made pico_synthesizer (RP2040, 8 melodic + 8 PCM voices) on the shared UART pad TX line (node 0x10). The BGM sequencer runs in the input task on the 4 ms poll clock; the game sends commands once per tick. Sound effects are predefined in the synth and fired by one Note On; the synth steals up to 2 BGM voices for them and restores the notes afterwards. The LEDC speaker and DAC mixer plans are dropped.
+English supplement: sound is the self-made pico_synthesizer (RP2040, 8 melodic + 8 PCM voices) on the shared UART pad TX line (node 0x10). The BGM sequencer runs in the input task on the 4 ms poll clock; the game sends commands once per tick. Sound effects are 48-byte definitions loaded with command 72 and fired by one Note On on ch 16; the synth steals up to 2 voices from channels marked yieldable with CC 80 and restores the notes afterwards. The synth side is implemented; render_wav turns the simulator's sound.txt into a WAV on the Mac. The LEDC speaker and DAC mixer plans are dropped.
 
 ## Assets
 
@@ -328,7 +329,7 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 | M1 | `ge_gfx`（BG、スプライト、テキスト）、`ge_core`、シミュレーター | シミュレーターと実機で同じデモが動く。host テストで合成結果を確かめる。詳細は [ge_gfx.md](ge_gfx.md)、[ge_core.md](ge_core.md)、[sim.md](sim.md) |
 | M2 | `ge_input`（タッチパッド、BOOT、I2C エキスパンダー、タッチ補正） | 実機で外付けボタンを読める。コードは完了（2026-12-07）、実機の確認はこれから。手順は [ge_input.md](ge_input.md#device-checklist)。I2C エキスパンダーの実機確認は M2b の後に回す |
 | M2b | UART パッド（`pad_proto`、`cyd_pad_uart`、STM32C011 のファーム） | 実機で UART パッドのボタンを読める。CYD 側（`pad_proto`、`cyd_pad_uart`）と STM32 のファーム（`controller/stm32c011/App/pad_app.c`）のコードは完了（2026-12-08）、実機の確認はこれから。手順は [uart_pad.md](uart_pad.md#device-checklist) |
-| M3 | `ge_audio`、シンセへの MIDI の送信 | 外付けのシンセで効果音と BGM を鳴らせる。手順は [sound.md](sound.md#device-checklist) |
+| M3 | `ge_audio`、シンセへの MIDI の送信 | 外付けのシンセで効果音と BGM を鳴らせる。シンセ側（pico_synthesizer）は実装済み（2026-12-11）、CYD 側はこれから。手順は [sound.md](sound.md#device-checklist) |
 | M4 | サンプルゲーム | 固定画面シューター、横スクロール、RPG の会話デモがそれぞれ動く |
 
 ## Open Questions
@@ -338,5 +339,5 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 - flash を QIO や 80MHz にできるか（rodata の読み出し速度に効く）
 - I2C エキスパンダーのどの型番を使うか。I2C は近距離用（本体の近くのボタン）になったので、優先度は下げる。手に入りやすい MCP23017 が有力（M2 では PCF8574、TCA9555、MCP23017 を選べる）
 - STM32C011F4P6 のピン割り当ては、ユーザーが作った `controller/stm32c011/stm32c011.ioc` で決まった（USART1 は PC14 TX、PB7 RX。ボタンは PA0..PA8、PA11、PA12、PB6。PC15 は状態 LED）。残るのは PA14-BOOT0 の起動条件の確認（[uart_pad.md](uart_pad.md#stm32c011f4p6)）
-- シンセは pico_synthesizer（XIAO RP2040）を改造すると決めた（2026-12-11）。残るのは、効果音のパラメーターの単位と範囲（叩き台は [sound.md](sound.md#se-definition)）、BGM の譲ってよいチャンネルの伝え方（CC か独自のコマンドか）、効果音のチャンネルの番号（仮に ch 15 と 16）、pico_synthesizer の `synth-core-refactor` を `main` にマージしてから始めるか
+- 効果音の定義を人が書く形式（`tools/asset_conv` が 48 byte の bank に変える元のファイル。YAML、JSON など）。シンセとの約束（定義の形、CC 80、ch 15 と 16、2 ms の制御の周期）は 2026-12-11 に確定した（[sound.md](sound.md#se-definition)）
 - 日本語フォントに何を使うか（ライセンスと文字数）

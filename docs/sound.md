@@ -2,7 +2,7 @@
 
 ## Overview
 
-音の設計です。M3 で作ります。**シンセ側は実装済みです**（pico_synthesizer、ブランチ `synth-core-refactor`）。**CYD 側（エンジンの `ge_audio`、`cyd_pad_uart` の送信、`asset_conv`、シミュレーター）は、M3 でこれから作ります**。
+音の設計です。M3 で作ります。**シンセ側は実装済みです**（pico_synthesizer の `main`。2026-12-11 に取り込み済み）。**CYD 側（エンジンの `ge_audio`、`cyd_pad_uart` の送信、`asset_conv`、シミュレーター）は、M3 でこれから作ります**。
 
 CYD の外に自作のシンセ（pico_synthesizer、XIAO RP2040。旋律用 8 音と PCM 8 音）を置き、CYD から UART で MIDI のメッセージを送って鳴らします。CYD の空きピンは CN1 の GPIO27 と GPIO22 だけで、UART パッド（[uart_pad.md](uart_pad.md)）が使っています。そこで **CYD の TX（GPIO27）1 本を、パッドとシンセの両方の RX に分けてつなぎ**、パッドの JVS 風のパケットに、シンセあて（アドレス 0x10）のパケットを混ぜて送ります。シンセは受けるだけで、何も送り返しません。
 
@@ -40,7 +40,7 @@ CYD の外に自作のシンセ（pico_synthesizer、XIAO RP2040。旋律用 8 �
 | 制御の周期 | 2 ms（効果音の変調の 1 ステップ。DMA のバッファ 64 フレームごと） |
 | シンセの RX のピン | XIAO の D7（GPIO1、UART0 の RX） |
 
-English supplement: the synth side is implemented (pico_synthesizer, branch synth-core-refactor); the CYD side (ge_audio, sending in cyd_pad_uart, asset_conv, the simulator) is still to be built in M3. Decided: yieldable channels use CC 80, the synth control period is 2 ms, and the synth RX pin is XIAO D7 (GPIO1, UART0 RX). The synth (pico_synthesizer on an XIAO RP2040: 8 melodic voices plus 8 ADPCM PCM voices) listens on the same CYD UART1 TX line as the UART pad. The synth is node 0x10 in the JVS-like framing, receives only, and never transmits. Sound runs on the input task's 4 ms poll clock: the BGM sequencer lives in the input task, and the game only sends commands, flushed once per tick. Sound effects are predefined in the synth and fired by a single Note On; the synth steals and restores BGM voices for them.
+English supplement: the synth side is implemented (pico_synthesizer main, merged 2026-12-11); the CYD side (ge_audio, sending in cyd_pad_uart, asset_conv, the simulator) is still to be built in M3. Decided: yieldable channels use CC 80, the synth control period is 2 ms, and the synth RX pin is XIAO D7 (GPIO1, UART0 RX). The synth (pico_synthesizer on an XIAO RP2040: 8 melodic voices plus 8 ADPCM PCM voices) listens on the same CYD UART1 TX line as the UART pad. The synth is node 0x10 in the JVS-like framing, receives only, and never transmits. Sound runs on the input task's 4 ms poll clock: the BGM sequencer lives in the input task, and the game only sends commands, flushed once per tick. Sound effects are predefined in the synth and fired by a single Note On; the synth steals and restores BGM voices for them.
 
 ### Why Not The CYD Speaker
 
@@ -458,7 +458,7 @@ English supplement: pico_synthesizer's tools/render_wav already turns sound.txt 
 
 ## Synth Requirements
 
-シンセのファームに求めることです。シンセは pico_synthesizer（XIAO RP2040、32 kHz、PCM5102A）で、**下の項目はすべて実装済みです**（ブランチ `synth-core-refactor`）。ファームの設計はそちらのリポジトリの文書（`docs/game-sound.md`）にあります。
+シンセのファームに求めることです。シンセは pico_synthesizer（XIAO RP2040、32 kHz、PCM5102A）で、**下の項目はすべて実装済みです**（pico_synthesizer の `main`）。ファームの設計はそちらのリポジトリの文書（`docs/game-sound.md`）にあります。
 
 - UART 115200 bps 8N1、3.3V の TTL で受ける。RX の内部プルアップを有効にする
 - [Packet](#packet) の形で受け、DST 0x10 だけを処理する。ブロードキャストは無視する
