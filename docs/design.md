@@ -202,14 +202,15 @@ GPIO21 は P3 に出ていますが、LCD のバックライトに使ってい�
 
 詳細は [sound.md](sound.md) です。
 
-- 外付けの自作シンセ（マイコン、同時に 8 音）に MIDI のメッセージを送って鳴らす。CYD の基板のスピーカー（GPIO26）は使わない
+- 外付けの自作シンセ（pico_synthesizer、XIAO RP2040。旋律用 8 音と PCM 8 音）に MIDI のメッセージを送って鳴らす。CYD の基板のスピーカー（GPIO26）は使わない
 - 線は UART パッドの TX（GPIO27）を共有する。シンセは JVS 風のパケットのアドレス 0x10 だけを受け、送り返さない
 - 音の時間は、画面の tick ではなく入力タスクの問い合わせの周期（4 ms）で進める。BGM と効果音のシーケンサーは入力タスクで動くので、処理落ちしても BGM のテンポは崩れない
 - ゲームは update の中で `ge_audio` に命令（曲、効果音、音量）を出し、エンジンが tick の終わりにまとめて入力タスクに渡す。UART に書くのは入力タスクだけで、周期ごとにパッドへの問い合わせと 1 つの音のパケットを送る（パッドの応答を受ける間に TX で音を送る）
-- 効果音は ID で鳴らし、BGM と効果音はビルドのときに SMF から ms 単位のイベント表に変換する
+- 効果音は、シンセに定義（合成 2 層と PCM 1 つ）を登録しておき、Note On 1 つで鳴らす。旋律用は最大 2 音を BGM の譲ってよいパートから奪い、終わったら戻す。PCM は効果音専用の 1 音を使う。この割り込みの処理はシンセが行う
+- BGM はビルドのときに SMF から ms 単位のイベント表に変換する
 - 以前の案（LEDC の 1 音、後で DAC のミキサー）はやめた（理由は [sound.md](sound.md#why-not-the-cyd-speaker)）
 
-English supplement: sound is a self-made 8-voice MIDI synth on the shared UART pad TX line (node 0x10). The sequencer runs in the input task on the 4 ms poll clock; the game sends commands once per tick. The LEDC speaker and DAC mixer plans are dropped.
+English supplement: sound is the self-made pico_synthesizer (RP2040, 8 melodic + 8 PCM voices) on the shared UART pad TX line (node 0x10). The BGM sequencer runs in the input task on the 4 ms poll clock; the game sends commands once per tick. Sound effects are predefined in the synth and fired by one Note On; the synth steals up to 2 BGM voices for them and restores the notes afterwards. The LEDC speaker and DAC mixer plans are dropped.
 
 ## Assets
 
@@ -337,5 +338,5 @@ English supplement: engine/ must not include ESP-IDF driver headers; only platfo
 - flash を QIO や 80MHz にできるか（rodata の読み出し速度に効く）
 - I2C エキスパンダーのどの型番を使うか。I2C は近距離用（本体の近くのボタン）になったので、優先度は下げる。手に入りやすい MCP23017 が有力（M2 では PCF8574、TCA9555、MCP23017 を選べる）
 - STM32C011F4P6 のピン割り当ては、ユーザーが作った `controller/stm32c011/stm32c011.ioc` で決まった（USART1 は PC14 TX、PB7 RX。ボタンは PA0..PA8、PA11、PA12、PB6。PC15 は状態 LED）。残るのは PA14-BOOT0 の起動条件の確認（[uart_pad.md](uart_pad.md#stm32c011f4p6)）
-- 自作シンセのハードウェアとファーム（マイコンの選定、音源の方式、音色、ボイススチール）。CYD から見える約束は [sound.md](sound.md#synth-requirements) で決めた
+- シンセは pico_synthesizer（XIAO RP2040）を改造すると決めた（2026-12-11）。残るのは、効果音のパラメーターの単位と範囲（叩き台は [sound.md](sound.md#se-definition)）、BGM の譲ってよいチャンネルの伝え方（CC か独自のコマンドか）、効果音のチャンネルの番号（仮に ch 15 と 16）、pico_synthesizer の `synth-core-refactor` を `main` にマージしてから始めるか
 - 日本語フォントに何を使うか（ライセンスと文字数）
