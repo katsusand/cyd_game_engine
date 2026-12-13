@@ -159,6 +159,46 @@ TSSOP20 で、I/O のパッドは 18 本です。SWD（PA13、PA14）と NRST（
 
 English supplement: pins follow controller/stm32c011/stm32c011.ioc (source of truth). Changed 2026-12-13 (.ioc and firmware done): PB6 is USART1_DE (AF4) with an external pull-down, START is on PC15, and the status LED is gone (optionally an LED on the DE line). Do not flash this firmware onto the old TTL board, where START is wired to PB6. PB6 has no internal pull; DEAT/DEDT are 16 (one bit each). Buttons have external ~10k pull-ups plus internal pull-ups as insurance. Leave the multi-bonded PA9/PA10 unconfigured. PC14/PC15 are LSE pins with weak drive (fine for TX into a transceiver and a button input).
 
+#### Pad Board
+
+STM32C011F4P6 と MAX3485 を 2 個載せた開発用の基板です（2026-12-13 に決定）。線、ボタン、SWD を、すべてピンヘッダーで出します。コネクターやボタンへの配線は、変換ケーブルで作ります。
+
+```text
+ J1/J2 line (1x6, parallel)        U3 MAX3485 (rx only)          STM32C011F4P6
+  DOWN_A/B ──┬── JP1 + R5 120Ω ──── A/B          RO ──────────── PB7  USART1 RX
+             │   (default open)    DE, /RE = GND, DI = GND
+             │                     U4 MAX3485 (tx only)
+  UP_A/B ────┼──────────────────── A/B          DI ──────────── PC14 USART1 TX
+             │                     /RE = 3.3V   DE ──┬───────── PB6  USART1 DE
+             │                                       ├ R6 10k → GND
+             │                                       └ JP2 + R7 1k + LED1 → GND (optional)
+  3V3, GND ──┴── C 0.1µF ×3, 10µF ─────────────────────────────── VDD, VSS
+                                    J3 buttons (1x14) ─ R 10k ×12 → 3.3V ─ PA0..PA8, PA11, PA12, PC15
+                                    J4 SWD (1x5) ───────────────── 3V3, SWCLK(PA14), GND, SWDIO(PA13), NRST(PF2)
+```
+
+| 記号 | 部品 | 役目 |
+| --- | --- | --- |
+| J1、J2 | 1x6 ピンヘッダー（2.54 mm）×2 | 線: 3V3、GND、DOWN_A、DOWN_B、UP_A、UP_B（CYD の基板の J2 と同じ並び）。2 つは並列につながっていて、片方を CYD へ、もう片方をシンセや次のパッドへの渡りに使える |
+| J3 | 1x14 ピンヘッダー | ボタン: GND、UP、DOWN、LEFT、RIGHT、A、B、C、D、E、F、START、SELECT、GND。押すと GND につながる（active low） |
+| J4 | 1x5 ピンヘッダー | SWD: 3V3、SWCLK（PA14）、GND、SWDIO（PA13）、NRST（PF2）。ST-LINK とジャンパー線でつなぐ |
+| U1 | STM32C011F4P6（TSSOP20） | ピンは [STM32C011F4P6](#stm32c011f4p6) の表のとおり |
+| U3 | MAX3485 | 受信用。RO → PB7、DE と /RE は GND に固定。使わない DI は GND に落とす |
+| U4 | MAX3485 | 送信用。DI ← PC14、DE ← PB6、/RE は 3.3V に固定（RO はつながない） |
+| R6 | 10kΩ | PB6（DE）のプルダウン。リセット中と起動中に上りの組を離しておく |
+| R5、JP1 | 120Ω と 2 ピンのジャンパー | 下りの組の終端。ふだんは外しておく（入れると CYD の U1 から 15〜20 mA 流れ続ける）。線を長くして波形が乱れるときだけ、一番遠い機器で入れる |
+| R7、LED1、JP2 | 1kΩ、LED、2 ピンのジャンパー（任意） | DE の線の LED。パッドが返事をしている間だけ光る。PB6 の負荷は約 1〜2 mA |
+| R8〜R19 | 10kΩ ×12（抵抗アレイでもよい） | ボタンの外付けのプルアップ。ケーブルが長くなっても入力が浮かないように。内部プルアップも有効のまま |
+| C | 0.1 µF ×3、10 µF | STM32、U3、U4 のそばに 0.1 µF ずつ、全体に 10 µF |
+| （任意） | 0.1 µF | NRST と GND の間。リセットのノイズ対策 |
+
+- 電源は線の 3V3 だけからとる（基板にレギュレーターは載せない）。消費は STM32C011、MAX3485 2 個、プルアップで数 mA
+- 上りの組は、パッドでは終端しない（終端とバイアスは CYD の基板にある）
+- ボタンの線を長く引くときは、静電気の対策（直列抵抗や TVS）を後で考える。開発用の今は付けない
+- 今の TTL の基板とは別物。この基板には 4 線のファーム（3361a53 以降）を書く
+
+English supplement: a dev board with STM32C011F4P6 and two MAX3485, all I/O on 2.54 mm headers (adapter cables are made separately). J1/J2: two parallel 1x6 line headers with the same pinout as the CYD board's J2 (one to the CYD, one to pass through to the synth or another pad). J3: 1x14 button header (GND, 12 buttons, GND), active low with external 10k pull-ups. J4: 1x5 SWD header (3V3, SWCLK, GND, SWDIO, NRST). U3 rx-only (RO to PB7), U4 tx-only (DI from PC14, DE from PB6 with a 10k pull-down, /RE high). Optional down-pair termination (jumper, normally open) and an optional DE LED. Powered from the line's 3V3 only.
+
 ## Packet Format
 
 JVS と同じ形です。
