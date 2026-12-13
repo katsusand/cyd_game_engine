@@ -56,15 +56,16 @@ English supplement: the synth side is implemented (pico_synthesizer main, merged
 
 - UART1、115200 bps、8N1。パッドと同じ線、同じ設定です。線は RS-485 の差動の 4 線（全二重）にする（2026-12-13 に決定。[uart_pad.md](uart_pad.md#physical-layer)）
 - シンセは下りの組（CYD → 各機器）に受信側だけでつなぐ。MAX3485 を 1 個、受信だけに使い（DE と /RE を low に固定）、RO を XIAO の D7（GPIO1、UART0 の RX）へ（[uart_pad.md](uart_pad.md#physical-layer)）。差動の受信器は何台つないでも、CYD の送信用の MAX3485 で駆動できる
-- シンセは今は送らない（上りの組は受けるが、駆動しない）
+- シンセは今は送らない（上りの組は、今のサウンドボードではつながない）
 - 4 線の基板ができるまでの TTL の配線では、これまでどおり、CYD の TX をパッドの RX とシンセの RX に分けてつなぐ
 - サウンドボードは、インターフェイス基板（CYD の横に置く、電源を兼ねる基板。[uart_pad.md](uart_pad.md#cyd-interface-board)）から、5V と 4 線の RS-485 を 1 本のケーブルで受ける（2026-12-13 に決定）。インターフェイス基板は USB-C で 5V を受け、CYD とサウンドボードに配る。GND は共通。アンプの電流が大きいので、サウンドボードの入口に大きめのコンデンサーを置く
-- サウンドボードには上りの組も来る。今のシンセは送らないが、将来、返事のできる機器にもできる
+- サウンドボードのコネクター（インターフェイス基板の J6）は 1x8: 5V、5V、GND、GND、DOWN_A、DOWN_B、UP_A、UP_B。今のサウンドボードの J1 は先頭の 6 ピン（上りなし）で、上りの組も受けられるように 8 ピンにしてもらう（2026-12-13 に決定。将来、返事のできる機器にもできる）。サウンドボードの仕様は `i2s_sound_board/docs/board_spec.md`
+- サウンドボードの最大の電流は約 0.6 A（スピーカー 2 台をフル出力）。インターフェイス基板は J6 に保持 1 A 程度のポリスイッチを入れる
 - シンセの RX は内部プルアップを有効にする。MAX3485 の受信側は、下りの組が開放のとき（ケーブルを抜いたとき）は RO が high になる。CYD の電源が切れて線が終端だけでつながっているときは守れないので、下りの組を終端するならバイアスの抵抗も付ける
 - シンセは、パッドの箱に入れても、CYD の近くに置いてもよい。どちらでも下りの組に受信器がつながるだけです
 - 帰りの線がないので、CYD はシンセがつながっているかを知りません。知る必要もありません（つながっていなければ音が出ないだけ）
 
-English supplement: the link becomes 4-wire full-duplex RS-485 (decided 2026-12-13). The synth puts one receive-only MAX3485 (DE and /RE low) on the down pair (RO to XIAO D7 / GPIO1) and does not drive the up pair for now (the up pair is wired to the sound board for future use). Until the 4-wire boards exist, the CYD TX fans out to the pad and synth RX as before. The sound board gets 5 V and the 4 wires over one cable from the interface board next to the CYD (decided 2026-12-13; USB-C 5 V in, shared GND), enables an internal pull-up on RX, and relies on the MAX3485 open-line fail-safe (add bias resistors if the down pair is terminated).
+English supplement: the link becomes 4-wire full-duplex RS-485 (decided 2026-12-13). The synth puts one receive-only MAX3485 (DE and /RE low) on the down pair (RO to XIAO D7 / GPIO1) and does not drive the up pair. The interface board's J6 is 1x8 (5V, 5V, GND, GND, DOWN_A/B, UP_A/B); the current sound board J1 takes the first six pins and is asked to go to 8 pins for future replies. Peak current about 0.6 A. Until the 4-wire boards exist, the CYD TX fans out to the pad and synth RX as before. The sound board gets 5 V and the 4 wires over one cable from the interface board next to the CYD (decided 2026-12-13; USB-C 5 V in, shared GND), enables an internal pull-up on RX, and relies on the MAX3485 open-line fail-safe (add bias resistors if the down pair is terminated).
 
 ## Packet
 

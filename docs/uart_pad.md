@@ -110,15 +110,15 @@ CYD の横に置く、電源と線のインターフェイスを兼ねた開発�
 | 記号 | 部品 | 役目 |
 | --- | --- | --- |
 | J0 | USB-C のレセプタクル（電源だけ） | 5V の受電。CC1 と CC2 に、それぞれ別の 5.1kΩ を付けて GND に落とす（これがないと、C-C ケーブルの充電器は 5V を出さない）。データの線は使わない |
-| F0 | ポリスイッチ（PTC） | 5V の入口。値は全体の電流（CYD、サウンドボード、パッド）で決める |
+| F0 | ポリスイッチ（PTC、保持 1.5 A 程度） | 5V の入口。全体の最大はサウンドボード 0.6 A ＋ CYD 約 0.2 A ＋ 3V3 側 数十 mA で、約 0.85 A |
 | （入口） | TVS（5V 用）、10 µF 以上のコンデンサー | 5V の入口のサージと、挿したときの揺れの対策 |
 | J5 | ピンヘッダー（5V、GND） | CYD へ 5V を送る。CYD の P1（VIN、TX、RX、GND）の VIN と GND へ、変換ケーブルでつなぐ。P1 の TX と RX（UART0、ログ用）はつながない |
 | D1 | ショットキーダイオード（任意。ジャンパーで外せるように） | CYD の USB を書き込みのために挿したとき、CYD の USB の 5V とこの基板の 5V がぶつからないように |
-| J6 | ピンヘッダー（5V、GND、DOWN_A、DOWN_B、UP_A、UP_B） | サウンドボードへ。並びはサウンドボードの設計に合わせる。パッド用の J2（3V3）と挿し間違えないように、ピン数か並びを J2 と変える |
-| F2 | ポリスイッチ（PTC） | J6 の 5V へ。値はサウンドボードの最大の電流で決める |
+| J6 | 1x8 ピンヘッダー（2.54 mm） | サウンドボードへ: 5V、5V、GND、GND、DOWN_A、DOWN_B、UP_A、UP_B。先頭の 6 ピンはサウンドボードの J1（6 ピン）と同じ並びで、電流のために 5V と GND は 2 本ずつ。上りの組は将来のために出しておく（サウンドボードの J1 を 8 ピンにしてもらう。今の 6 ピンのケーブルも先頭に挿せる） |
+| F2 | ポリスイッチ（PTC、保持 1 A 程度） | J6 の 5V へ。サウンドボードの最大は約 0.6 A（スピーカー 2 台をフル出力）で、サウンドボードの仕様書は 1 A 以上を見込むよう求めている |
 | U5 | 3.3V の LDO（150〜300 mA。AP2112K-3.3、XC6220 など） | 5V から 3V3 を作る。U1、U2、パッドに使う。入力と出力にデータシートどおりのコンデンサー |
 | J1 | 1x3 ピンヘッダー（2.54 mm） | CYD の CN1 から: GND、GPIO22、GPIO27。CN1 の 3.3V はつながない。CN1 側のケーブルの並びは CYD の基板の印字で確かめる |
-| J2 | 1x6 ピンヘッダー（2.54 mm） | パッドへ: 3V3、GND、DOWN_A、DOWN_B、UP_A、UP_B。組の 2 本を隣どうしに並べる。パッドの基板の J1、J2 と同じ並び |
+| J2 | 1x7 ピンヘッダー（2.54 mm）、3 番のピンを抜く | パッドへ: 3V3、GND、キー（ピンなし）、DOWN_A、DOWN_B、UP_A、UP_B。組の 2 本を隣どうしに並べる。パッドの基板の J1、J2 と同じ並び。ケーブルのハウジングの 3 番の穴をふさぐと、J6（5V）には挿さらない |
 | U1 | MAX3485 | 送信用。DI ← GPIO27、DE と /RE は 3V3 に固定（いつも下りの組を駆動）。RO はつながない |
 | U2 | MAX3485 | 受信用。RO → GPIO22、DE と /RE は GND に固定。使わない DI は GND に落とす |
 | R1 | 10kΩ | GPIO27 のプルアップ。CYD の起動中や、UART パッドを使わない設定のときに、下りをアイドル（high）に保つ |
@@ -133,9 +133,12 @@ CYD の横に置く、電源と線のインターフェイスを兼ねた開発�
 - 3V3 の消費: MAX3485 2 個、プルアップ、パッド（STM32C011 と MAX3485 2 個）で十数 mA まで
 - 電源の順番: CYD、この基板の 3V3、サウンドボードは同じ 5V から同時に上がる。CYD の GPIO と U1、U2 は同じ 3.3V の高さなので、レベル変換は要らない
 - **実機で要確認**: CYD の P1 の VIN と USB の 5V が、基板の上でどうつながっているか（ダイオードの有無）。それによって D1 が要るかを決める。確かめるまでは、CYD の USB とこの基板の USB-C を同時に挿さない
-- 未定: サウンドボードの最大の電流（F0、F2 の値と、USB-C の電源に要る電流が決まる）と、J6 の並び（サウンドボードの設計に合わせる）
+- 挿し間違え: パッドのケーブル（3 番をふさいだ 7 ピン）は、J6 にはどの位置でも挿さらないので、パッドに 5V がかかることはない。逆にサウンドボードのケーブルを J2 に挿すと、3V3 と GND がサウンドボードの 5V の 2 本でつながって短絡するが、F1 が切れるだけで壊れない
+- USB-C の電源: 5V で 2 A 以上（3 A がよい）を出せる充電器を使う。CC の 5.1kΩ だけでは、電源が何 A 出せるかを確かめないので、電源の側で足りるものを選ぶ
+- 置き場所: サウンドボードへの 5V は、細い線で 2 m 引くと約 0.3 V 下がる（サウンドボードの仕様書）。インターフェイス基板とサウンドボードは近く（数十 cm 以内）に置くか、太めの線にする
+- サウンドボードの仕様書: `i2s_sound_board/docs/board_spec.md`（サウンドボードの担当が管理）
 
-English supplement: the interface board is also the power board (decided 2026-12-13). USB-C (5.1k Rd on CC1 and CC2 separately, power only) supplies 5 V to the CYD (P1 VIN, optional Schottky against back-feed from the CYD's own USB, to be checked on the board) and to the sound board (J6: 5 V, GND and the 4-wire RS-485). An on-board 3.3 V LDO (U5) powers U1/U2 and the pad (J2: 3V3, GND, 4 wires); the CYD CN1 3.3 V is left unconnected so two regulators are never tied. Pad and sound connectors are in parallel (star). J6 must differ from J2 in pin count or order so 5 V cannot reach the pad. Open: the sound board's peak current (sets F0/F2 and the USB-C source rating) and J6's pin order.
+English supplement: the interface board is also the power board (decided 2026-12-13). USB-C (5.1k Rd on CC1 and CC2 separately, power only) supplies 5 V to the CYD (P1 VIN, optional Schottky against back-feed from the CYD's own USB, to be checked on the board) and to the sound board (J6: 5 V, GND and the 4-wire RS-485). An on-board 3.3 V LDO (U5) powers U1/U2 and the pad (J2: 3V3, GND, 4 wires); the CYD CN1 3.3 V is left unconnected so two regulators are never tied. Pad and sound connectors are in parallel (star). J6 is 1x8: 5V, 5V, GND, GND, DOWN_A, DOWN_B, UP_A, UP_B (the first six match the sound board's 6-pin J1; the up pair is kept for future use and the sound board is asked to go to 8 pins). The pad line header is 1x7 with pin 3 removed as a key (3V3, GND, key, DOWN_A/B, UP_A/B), so a keyed pad cable cannot go onto J6. F0 ~1.5 A hold (total ~0.85 A peak), F2 ~1 A hold (sound board peak ~0.6 A); use a 5 V USB-C supply of 2 A or more; keep the sound board close or use thick wire (~0.3 V drop over 2 m of 26 AWG).
 
 **実機の基板で要確認**です。GPIO27 と GPIO22 は、I2C エキスパンダーの SDA と SCL（[ge_input.md](ge_input.md#external-buttons-i2c-expander)）と同じピンなので、UART パッドと I2C ボタンは同時には使えません（Kconfig で片方だけを有効にする。同じピンで両方を有効にすると、ビルドが止まる。[Kconfig](#kconfig)）。
 
@@ -188,7 +191,7 @@ English supplement: pins follow controller/stm32c011/stm32c011.ioc (source of tr
 STM32C011F4P6 と MAX3485 を 2 個載せた開発用の基板です（2026-12-13 に決定）。線、ボタン、SWD を、すべてピンヘッダーで出します。コネクターやボタンへの配線は、変換ケーブルで作ります。
 
 ```text
- J1/J2 line (1x6, parallel)        U3 MAX3485 (rx only)          STM32C011F4P6
+ J1/J2 line (1x7 keyed, ||)        U3 MAX3485 (rx only)          STM32C011F4P6
   DOWN_A/B ──┬── JP1 + R5 120Ω ──── A/B          RO ──────────── PB7  USART1 RX
              │   (default open)    DE, /RE = GND, DI = GND
              │                     U4 MAX3485 (tx only)
@@ -203,7 +206,7 @@ STM32C011F4P6 と MAX3485 を 2 個載せた開発用の基板です（2026-12-1
 
 | 記号 | 部品 | 役目 |
 | --- | --- | --- |
-| J1、J2 | 1x6 ピンヘッダー（2.54 mm）×2 | 線: 3V3、GND、DOWN_A、DOWN_B、UP_A、UP_B（CYD の基板の J2 と同じ並び）。2 つは並列につながっていて、片方を CYD へ、もう片方をシンセや次のパッドへの渡りに使える |
+| J1、J2 | 1x7 ピンヘッダー（2.54 mm）×2、3 番のピンを抜く | 線: 3V3、GND、キー（ピンなし）、DOWN_A、DOWN_B、UP_A、UP_B（インターフェイス基板の J2 と同じ並び）。2 つは並列につながっていて、片方をインターフェイス基板へ、もう片方を次のパッドへの渡りに使える（サウンドボードは 5V が要るので、インターフェイス基板の J6 からつなぐ） |
 | J3 | 1x14 ピンヘッダー | ボタン: GND、UP、DOWN、LEFT、RIGHT、A、B、C、D、E、F、START、SELECT、GND。押すと GND につながる（active low） |
 | J4 | 1x5 ピンヘッダー | SWD: 3V3、SWCLK（PA14）、GND、SWDIO（PA13）、NRST（PF2）。ST-LINK とジャンパー線でつなぐ |
 | U1 | STM32C011F4P6（TSSOP20） | ピンは [STM32C011F4P6](#stm32c011f4p6) の表のとおり |
@@ -221,7 +224,7 @@ STM32C011F4P6 と MAX3485 を 2 個載せた開発用の基板です（2026-12-1
 - ボタンの線を長く引くときは、静電気の対策（直列抵抗や TVS）を後で考える。開発用の今は付けない
 - 今の TTL の基板とは別物。この基板には 4 線のファーム（3361a53 以降）を書く
 
-English supplement: a dev board with STM32C011F4P6 and two MAX3485, all I/O on 2.54 mm headers (adapter cables are made separately). J1/J2: two parallel 1x6 line headers with the same pinout as the CYD board's J2 (one to the CYD, one to pass through to the synth or another pad). J3: 1x14 button header (GND, 12 buttons, GND), active low with external 10k pull-ups. J4: 1x5 SWD header (3V3, SWCLK, GND, SWDIO, NRST). U3 rx-only (RO to PB7), U4 tx-only (DI from PC14, DE from PB6 with a 10k pull-down, /RE high). Optional down-pair termination (jumper, normally open) and an optional DE LED. Powered from the line's 3V3 only.
+English supplement: a dev board with STM32C011F4P6 and two MAX3485, all I/O on 2.54 mm headers (adapter cables are made separately). J1/J2: two parallel 1x7 line headers (pin 3 removed as a key) with the same pinout as the interface board's J2 (one to the interface board, one to pass through to another pad; the sound board hangs off the interface board J6 because it needs 5 V). J3: 1x14 button header (GND, 12 buttons, GND), active low with external 10k pull-ups. J4: 1x5 SWD header (3V3, SWCLK, GND, SWDIO, NRST). U3 rx-only (RO to PB7), U4 tx-only (DI from PC14, DE from PB6 with a 10k pull-down, /RE high). Optional down-pair termination (jumper, normally open) and an optional DE LED. Powered from the line's 3V3 only.
 
 ## Packet Format
 
