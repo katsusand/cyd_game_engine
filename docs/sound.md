@@ -21,6 +21,8 @@ CYD の外に自作のシンセ（pico_synthesizer、XIAO RP2040。旋律用 8 �
                                                                +--------------------+
 ```
 
+この図は今の TTL の配線です。線は RS-422/485 の 4 線に変えると決めました（2026-12-13）。そのときは、CYD の TX が下りの組を駆動し、パッドとシンセのトランシーバーがそれを受けます（[Bus](#bus)、[uart_pad.md](uart_pad.md#physical-layer)）。
+
 音の時間は、画面の tick ではなく、UART を持つ入力タスクの問い合わせの周期（既定 4 ms）で進めます。BGM のシーケンサーは入力タスクで動き、処理落ちでフレームが遅れても BGM のテンポは崩れません。ゲームは update の中で命令（曲を鳴らす、効果音など）を出し、エンジンが tick の終わりにまとめて入力タスクに渡します。
 
 効果音は、シンセに定義を登録しておき、Note On 1 つで鳴らします（[Sound Effects](#sound-effects)）。効果音が鳴るときに BGM の音を奪い、終わったら戻す処理は、シンセが行います。
@@ -52,15 +54,16 @@ English supplement: the synth side is implemented (pico_synthesizer main, merged
 
 ## Bus
 
-- UART1、115200 bps、8N1、3.3V の TTL。パッドと同じ線、同じ設定です（[uart_pad.md](uart_pad.md#physical-layer)）
-- CYD の TX の出口の 100Ω の先で、パッドの RX とシンセの RX に分ける。2 つの入力をつないでも、駆動の力は足りる
-- シンセは送らない（TX をつながない）。CYD の RX はパッドだけのものです
+- UART1、115200 bps、8N1。パッドと同じ線、同じ設定です。線は RS-422/485 の差動の 4 線（全二重）にする（2026-12-13 に決定。[uart_pad.md](uart_pad.md#physical-layer)）
+- シンセは下りの組（CYD → 各機器）に受信側だけでつなぐ。トランシーバーの受信側（RO）を XIAO の D7（GPIO1、UART0 の RX）へ。差動の受信器は何台つないでも、CYD のトランシーバーで駆動できる
+- シンセは送らない（上りの組にはつながない。トランシーバーの送信側は使わない）
+- 基板がまだ TTL の間は、これまでどおり、CYD の TX をパッドの RX とシンセの RX に分けてつなぐ
 - シンセの電源は自前にする（アンプとスピーカーで電流が大きいため、CN1 の 3.3V から取らない）。GND は CYD と共通にする
-- シンセの RX は内部プルアップを有効にする（CYD の電源が切れたときやケーブルを抜いたときに、線が浮いてノイズを受けないように）
-- シンセは、パッドの箱に入れても、CYD の近くに置いてもよい。どちらでも TX の線が分かれるだけです
+- シンセの RX は内部プルアップを有効にする。トランシーバーはフェイルセーフのもの（下りの組が開放のときに RO が high になるもの）を使う（CYD の電源が切れたときやケーブルを抜いたときに、ノイズを受けないように）
+- シンセは、パッドの箱に入れても、CYD の近くに置いてもよい。どちらでも下りの組に受信器がつながるだけです
 - 帰りの線がないので、CYD はシンセがつながっているかを知りません。知る必要もありません（つながっていなければ音が出ないだけ）
 
-English supplement: the TX line fans out after the 100 Ω series resistor to two receivers. The synth has its own power supply and a common GND, enables an internal pull-up on RX, and has no TX connection.
+English supplement: the link becomes 4-wire full-duplex RS-422/485 (decided 2026-12-13). The synth puts a receiver on the down pair (RO to XIAO D7 / GPIO1) and never connects to the up pair. While the boards are still TTL, the CYD TX fans out to the pad and synth RX as before. The synth has its own power supply and a common GND, enables an internal pull-up on RX, and should use a fail-safe receiver.
 
 ## Packet
 

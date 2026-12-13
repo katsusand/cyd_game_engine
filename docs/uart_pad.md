@@ -6,36 +6,46 @@
 
 外付けのボタンを 2 m 程度のケーブルでつなぎたいので、コントローラー側に STM32C011F4P6（TSSOP20）を置き、ボタンの状態を UART で CYD に送ります。I2C エキスパンダーを 2 m の I2C で引き回すと不安定になりやすいためです（理由は [design.md](design.md#external-buttons-i2c-vs-uart)）。
 
+**線は RS-422/485 の差動の 4 線（全二重）にします**（2026-12-13 に決定。[Physical Layer](#physical-layer)）。UART の信号はそのままで、各機器にトランシーバーを付けて差動にします。CYD から各機器への 1 組（下り）と、各機器から CYD への 1 組（上り）に分け、上りは返事をする機器が自分の番のときだけ DE で駆動します。これで、返事のできる機器を同じ線に何台もつなげます。CYD のピン、プロトコル、4 ms の周期は変わりません。**基板、`.ioc`、パッドのファームは、まだ 3.3V の TTL の UART のままです**（DE の対応はこれから）。
+
 ```text
-  CYD (ESP32)                       4-wire cable (~2 m)              UART pad (STM32C011F4P6)
- +--------------------+                                             +-----------------------+
- | 3.3V          (CN1)|-------------------- 3.3V ------------------>| VDD                   |
- | GND           (CN1)|-------------------- GND --------------------| VSS                   |
- | GPIO27 UART1 TX    |--[100R]------------------------------------>| PB7  USART1 RX        |
- | GPIO22 UART1 RX    |<------------------------------------[100R]--| PC14 USART1 TX        |
- +--------------------+                                             | PA0..PB6: 12 buttons  |
-                                                                    | PC15: status LED      |
-                                                                    +-----------------------+
+  CYD (ESP32)          xcvr                 cable (~2 m)                 xcvr      UART pad (STM32C011F4P6)
+ +--------------+    +------+                                          +------+   +------------------------+
+ | GPIO27 TX    |--->| DI   |== down pair (Y/Z -> A/B) ===============>| RO   |-->| PB7  USART1 RX         |
+ | GPIO22 RX    |<---| RO   |<= up pair (A/B <- Y/Z) ==================| DI   |<--| PC14 USART1 TX         |
+ |              |    | DE=1 |                                          | DE   |<--| PB6  USART1 DE (AF4)   |
+ |              |    | RE=0 |   + bias / 120R on the up pair (CYD end) | RE=0 |   | PA0..PC15: 12 buttons  |
+ | 3.3V, GND    |----+------+-------------- 3.3V, GND ---------------->+------+---| VDD, VSS               |
+ +--------------+                                                                 +------------------------+
+                                  down pair also goes to the synth's receiver (sound.md)
 ```
 
 プロトコルは JVS のフレーミングとコマンドの番号を借りた「JVS 風」です。JVS との違いは次のとおりです。
 
 | | JVS | UART パッド |
 | --- | --- | --- |
-| 物理層 | RS-485（差動）、115200 bps | 3.3V の TTL UART、115200 bps 8N1 |
+| 物理層 | RS-485 の 2 線（差動、半二重）、115200 bps | RS-422/485 の 4 線（差動、全二重）、115200 bps 8N1 |
 | SENSE 線 | あり（アドレスの割り当てに使う） | なし |
-| ノード | 複数をデイジーチェーン | 1 台だけ。アドレスは 1 に固定 |
+| ノード | 複数をデイジーチェーン | 今は返事をする機器はパッド 1 台だけで、アドレスは 1 に固定。上りを DE で切り替えるので、将来は複数を同じ線につなげる |
 | コマンド | 多数 | リセット、アドレス設定、ID、機能、スイッチ読み出しだけ（[Commands](#commands)） |
 
-English supplement: "JVS-like" means JVS packet framing, escaping, checksum and command codes, but no SENSE line, a single node fixed at address 1, 3.3 V TTL UART instead of RS-485, and only a subset of commands.
+English supplement: "JVS-like" means JVS packet framing, escaping, checksum and command codes, but no SENSE line, a single replying node fixed at address 1 for now, a 4-wire full-duplex RS-422/485 link instead of JVS's 2-wire half-duplex RS-485, and only a subset of commands.
 
 ## Physical Layer
 
-- 3.3V の TTL UART、115200 bps、8N1（1 byte = 10 bit で約 87 µs）。全二重の 2 線ですが、使い方は CYD からの問い合わせとパッドの応答だけです（パッドから勝手に送ることはない）
-- ケーブルは 4 線: 3.3V、GND、CYD TX → パッド RX、パッド TX → CYD RX。長さの目安は 2 m まで
-- 各 TX の出口に直列に 100Ω を入れる（反射と、つなぎ間違えたときの電流を抑える）
-- 信号線は GND と対にする（より線、またはフラットケーブルで信号と GND を交互に並べる）
-- パッドは CYD の CN1 の 3.3V から給電する。STM32C011、プルアップ、状態 LED だけなので、電流は数 mA
+2026-12-13 に、3.3V の TTL の UART から、RS-422/485 の差動の 4 線（全二重）に変えると決めました。TTL では CYD の RX を駆動できる機器が 1 台だけで、返事のできる機器を足せないためです。
+
+- UART の設定は変わらない: 115200 bps、8N1（1 byte = 10 bit で約 87 µs）。使い方は CYD からの問い合わせと、機器の応答だけ（機器から勝手に送ることはない）
+- **下りの組（CYD → 各機器）**: CYD のトランシーバーは送信を常に有効にする（DE を固定で high）。パッドもシンセも、受信側だけをこの組につなぐ。CYD のピンは TX と RX の 2 本のままで、方向の切り替えは要らない
+- **上りの組（各機器 → CYD）**: 返事のできる機器（パッド）は、送っている間だけ DE を high にして駆動し、それ以外は線を離す。パッドの DE は USART1 のハードウェアの DE（PB6、AF4）で、送信の始まりと終わりに USART が自動で切り替える。ファームが止まっても線をふさがない
+- **全二重なので、4 ms の周期の設計は変わらない**: パッドの応答を上りで受けている間に、下りでシンセのパケットを送れる（[sound.md](sound.md#poll-cycle)）。2 線の半二重にしなかったのは、CYD に DE の空きピンがないことと、送信と受信を順番にすると 4 ms に収まらない（約 4.2 ms）ため
+- **上りのフェイルセーフ**: 誰も駆動していない間（返事の合間、パッドが未接続のとき）、上りの組は浮く。CYD の受信側がでたらめなバイトを受けないように、フェイルセーフの付いたトランシーバー（線が開放や短絡のときに受信の出力が high になるもの）を使うか、CYD の端で A をプルアップ、B をプルダウンするバイアスの抵抗を付ける
+- **終端**: 2 m、115200 bps なら無くても動くことが多い。付けられるように、上りは CYD の端、下りは線の一番遠い機器の端に 120Ω の場所を用意しておく
+- **トランシーバー**: 3.3V で動く全二重用のもの（MAX3491、SP3491 の系統、または同等品）。部品は基板を作るときに決める
+- **ケーブル**: 下りの組、上りの組、3.3V、GND。より対線がよい（LAN ケーブルと RJ45 も候補）。長さの目安は 2 m まで
+- パッドは CYD の CN1 の 3.3V から給電する。STM32C011、トランシーバー、プルアップだけなので、電流は数 mA（トランシーバーの消費は部品で確かめる）
+
+English supplement: decided 2026-12-13: 4-wire full-duplex RS-422/485. The CYD transceiver always drives the down pair (no direction pin needed on the CYD); replying nodes drive the up pair only while sending, with the pad using USART1 hardware DE on PB6 (AF4). Full duplex keeps the 4 ms poll cycle unchanged (2-wire half duplex would need a CYD DE pin and would not fit 4 ms). The up pair needs fail-safe receivers or bias resistors at the CYD end because it floats between replies. Termination is optional at 2 m / 115200 bps. Boards, .ioc and pad firmware are still 3.3 V TTL until they are updated.
 
 ## Wiring
 
@@ -43,23 +53,29 @@ English supplement: "JVS-like" means JVS packet framing, escaping, checksum and 
 
 | 信号 | GPIO | コネクタ | 注意 |
 | --- | --- | --- | --- |
-| UART1 TX（→ パッド RX） | 27 | CN1 | 直列 100Ω |
-| UART1 RX（← パッド TX） | 22 | CN1 | 内部プルアップを有効にする（未接続のときにノイズを拾わないため） |
-| 3.3V | | CN1 | パッドの電源 |
+| UART1 TX（→ 下りの組） | 27 | CN1 | トランシーバーの DI へ。トランシーバーの DE は high に固定 |
+| UART1 RX（← 上りの組） | 22 | CN1 | トランシーバーの RO から。/RE は low に固定。内部プルアップも有効にする |
+| 3.3V | | CN1 | トランシーバーとパッドの電源 |
 | GND | | CN1 | |
+
+- TTL のころの直列 100Ω は、トランシーバーとの間では要らない
+- CYD の起動中は GPIO27 が不定になるが、パッドとシンセは SYNC（`E0`）と SUM で捨てるので害はない。気になるなら GPIO27 にプルアップを付ける
 
 **実機の基板で要確認**です。GPIO27 と GPIO22 は、I2C エキスパンダーの SDA と SCL（[ge_input.md](ge_input.md#external-buttons-i2c-expander)）と同じピンなので、UART パッドと I2C ボタンは同時には使えません（Kconfig で片方だけを有効にする。同じピンで両方を有効にすると、ビルドが止まる。[Kconfig](#kconfig)）。
 
 ### STM32C011F4P6
 
-TSSOP20 で、I/O のパッドは 18 本です。SWD（PA13、PA14）と NRST（PF2）を残し、ボタン 12 本、UART の 2 本、状態 LED の 1 本に使います（余りはない）。
+TSSOP20 で、I/O のパッドは 18 本です。SWD（PA13、PA14）と NRST（PF2）を残し、ボタン 12 本、UART の 2 本、DE の 1 本に使います（余りはない）。
 
 割り当ては `controller/stm32c011/stm32c011.ioc` のとおりです（ユーザーが STM32CubeMX で決めた。この表と食い違うときは `.ioc` が正）。
 
+**4 線にするための変更（2026-12-13 に決定、`.ioc` の変更待ち）**: USART1 の DE をハードウェアで出せるのは PB6、PA12、PA14 だけです（CubeMX のピンのデータ）。PA14 は SWCLK と BOOT0 なので避け、**PB6 を USART1_DE（AF4）にし、START を PC15 に移し、状態 LED をなくします**。下の表は変更後の割り当てです。`.ioc` を直すのはユーザーで、それまでは `.ioc` とファームは変更前（PB6 = START、PC15 = 状態 LED）のままです。
+
 | ピン | 用途 | User Label | 設定 |
 | --- | --- | --- | --- |
-| PB7 | USART1 RX（← CYD TX） | | AF0、内部プルアップ（下を参照） |
-| PC14 | USART1 TX（→ CYD RX） | | AF0、直列 100Ω |
+| PB7 | USART1 RX（← トランシーバーの RO） | | AF0、内部プルアップ（下を参照） |
+| PC14 | USART1 TX（→ トランシーバーの DI） | | AF0 |
+| PB6 | USART1 DE（→ トランシーバーの DE） | | AF4。DE は high で送信。外付けのプルダウン（下を参照） |
 | PA0 | UP | `button_up` | 入力、内部プルアップ |
 | PA1 | DOWN | `button_down` | 同上 |
 | PA2 | LEFT | `button_left` | 同上 |
@@ -71,21 +87,25 @@ TSSOP20 で、I/O のパッドは 18 本です。SWD（PA13、PA14）と NRST（
 | PA8 | E | `button_E` | 同上 |
 | PA11（PA9 とマルチボンド） | F | `button_F` | 同上 |
 | PA12（PA10 とマルチボンド） | SELECT | `button_select` | 同上 |
-| PB6 | START | `button_start` | 同上 |
-| PC15 | 状態 LED | `status_led` | 出力、初期値 low（[Status LED](#status-led)） |
+| PC15 | START | `button_start` | 同上（変更前は PB6） |
 | PA13 | SWDIO | | 残す |
 | PA14 | SWCLK（BOOT0 と兼用） | | 残す |
 | PF2 | NRST | | 残す |
 
 - ボタンは押すと GND につながる（active low）。基板に外付けのプルアップ（10kΩ 程度）があり、内部プルアップも保険として有効にしている
 - PA11 と PA12 は、PA9 と PA10 が同じパッドにつながっている（マルチボンド。CubeMX では `PA11 [PA9]` のように出る）。PA9 と PA10 は設定せず、使わないままにする
-- PC14 と PC15 は LSE（32.768 kHz の水晶）の端子と兼用で、出力の駆動力が小さい。TX の 1 本と LED には足りる見込みだが、LED の電流は 1〜2 mA 程度に抑える（直列の抵抗で決める）。許される電流はデータシートで確かめる
-- PB7（USART1 RX）は内部プルアップを有効にしてある。つながっている間は CYD の TX が駆動するので要らないが、ケーブルを抜いたときに RX が浮いて、ノイズをでたらめなバイトとして受けないようにするため。TX（PC14）は自分で駆動するのでプルなし
+- PC14 と PC15 は LSE（32.768 kHz の水晶）の端子と兼用で、出力の駆動力が小さい。PC14 の TX はトランシーバーの DI（CMOS 入力）を駆動するだけなので足りる。PC15 はボタンの入力なので問題ない
+- PB7（USART1 RX）は内部プルアップを有効にしてある。トランシーバーの RO が駆動するので、ふつうは要らないが保険として残す。TX（PC14）は自分で駆動するのでプルなし
+- PB6（DE）には外付けのプルダウン（10kΩ 程度）を付ける。リセット中と起動中はピンが不定（アナログの入力）なので、その間は上りの組を離しておくため。ほかのパッドの返事をふさがない
+- トランシーバーの /RE は low に固定する（いつも受ける）。自分の送信を自分で受けないのは、全二重のトランシーバーでは送信と受信が別の組だから
+- 状態 LED はなくした。付けたいときは、DE の線に LED（と抵抗）を足す。返事をしている間だけ光るので、通信中は薄く光り、未接続では消える（電源が入っていることは表せない）。DE の線の駆動力とトランシーバーの入力で確かめる
 - PA14-BOOT0 の起動条件（オプションバイトの設定によっては、起動時の PA14 の状態で起動先が変わる）は、書き込みのときにデータシートとオプションバイトで確かめる
 
-English supplement: pins follow controller/stm32c011/stm32c011.ioc (source of truth). Buttons have external ~10k pull-ups plus internal pull-ups as insurance. Leave the multi-bonded PA9/PA10 unconfigured. PC14/PC15 are LSE pins with weak drive. PB7 (RX) has the internal pull-up so the line does not float when the cable is unplugged.
+English supplement: pins follow controller/stm32c011/stm32c011.ioc (source of truth). Planned change (decided 2026-12-13, waiting for the user's .ioc edit): PB6 becomes USART1_DE (AF4) with an external pull-down, START moves to PC15, and the status LED is dropped (optionally an LED on the DE line). Buttons have external ~10k pull-ups plus internal pull-ups as insurance. Leave the multi-bonded PA9/PA10 unconfigured. PC14/PC15 are LSE pins with weak drive (fine for TX into a transceiver and a button input).
 
 ### Status LED
+
+**4 線にするときになくします**（PC15 を START に使うため。[STM32C011F4P6](#stm32c011f4p6)）。以下は、`.ioc` とファームを直すまでの今の動きです。直すときに、`App/pad_app.c` の LED の処理（`led_tick` など）を消し、この節も消します。
 
 PC15 の LED で、パッドの状態を表します。
 
@@ -142,10 +162,10 @@ E0 | DST | LEN | DATA ... | SUM
 - SENSE 線がないので、JVS のように `F1` のブロードキャストで順に割り当てることはできない（アドレスのないパッドが全部同時に答えてぶつかる）
 - 案: START を押しているパッドだけが、参加の問い合わせのブロードキャストに、自分の UID（STM32 の 96 bit の固有 ID）を付けて答える。CYD はその UID に次のアドレスを割り当てる（先に押した方が 1P）。アドレスは RAM に持ち、電源が切れたら参加し直す
 - 1 台だけのときの手間を省くため、今の「START を押していなくても 0x01 で答える」動きは残せる
-- 配線: RX（パッド → CYD）は 1 本なので、パッドは自分が答えるときだけ TX を出力にし、ほかは入力にする。CYD の RX にはプルアップを付ける。2 人が同時に押したときの衝突は、各 TX の 100Ω で電流を抑え、SUM のやり直しで回復する
+- 配線: 4 線の上りの組を全部のパッドで分け合う。パッドは自分が答えるときだけ DE で駆動する（[Physical Layer](#physical-layer)）。2 人が同時に押して参加の答えがぶつかっても、RS-485 のトランシーバーは同時駆動に耐えるので壊れず、SUM の誤りからやり直して回復する
 - 別の案として、1 台のパッドで 2 人分を読む（`20 02 02`）方法もある。プロトコルは数字が変わるだけだが、ピンの多いマイコンが要る
 
-English supplement: 0x01-0x0F are positional addresses for nodes that can reply (type discovered with command 14, as in JVS); 0x10-0x1F are fixed type addresses for receive-only nodes (0x10 = synth), which never accept broadcast. Multiple pads are deferred; the sketch is press-START-to-join with the STM32 UID and TX tri-stated when not replying.
+English supplement: 0x01-0x0F are positional addresses for nodes that can reply (type discovered with command 14, as in JVS); 0x10-0x1F are fixed type addresses for receive-only nodes (0x10 = synth), which never accept broadcast. Multiple pads are deferred; the sketch is press-START-to-join with the STM32 UID, with every pad sharing the 4-wire up pair and driving it via DE only while replying.
 
 ### Escape
 
@@ -383,7 +403,8 @@ English supplement: eager debounce: the first edge is reported at once and furth
 - 要求の受け渡し: あて先が 0x01 か 0xFF の正しいパケットは、1 つだけの「保留中の要求」の枠に写してフラグを立てる。枠がふさがっているときに来た要求は捨てて数える（CYD は応答を待ってから次を送るので、ふつうは起きない）。メインループは要求を手元に写してすぐに枠を空けるので、応答を送っている間も次の要求を受けられる
 - 逐次解析のエラーへの応答: DST が 0x01 か 0xFF なら、SUM の誤りには STATUS `03`、あふれ（LEN - 1 > 32）には STATUS `04` を、1 byte の DATA で返す（CYD がタイムアウトを待たずに失敗を数えられるように）。ほかのあて先のときは応答しない（[Response](#response)）。どちらも DST にかかわらず `sum_errors`、`overflows` に数える。LEN = 0 は数えるだけで応答しない
 - 応答: `pad_proto_pad_handle()` に確定したボタンの状態と ID `CYD-PAD;STM32C011;v1` を渡して DATA を作り、`pad_proto_encode()` でホスト（0x00）あてのパケットにして送る
-- 送信: TXE（TXFNF）を待って 1 byte ずつ書く（ポーリング）。ふつうは 9 byte（約 0.8 ms）、最大 71 byte（約 6.2 ms）。全二重で DE のピンもないので、TC は待たない。送っている間も SysTick と受信の割り込みは動く
+- 送信: TXE（TXFNF）を待って 1 byte ずつ書く（ポーリング）。ふつうは 9 byte（約 0.8 ms）、最大 71 byte（約 6.2 ms）。今は DE のピンがないので、TC は待たない。送っている間も SysTick と受信の割り込みは動く
+- 4 線にするとき（`.ioc` を直した後）: USART1 の DE モード（`LL_USART_EnableDEMode`、極性は high で送信）を有効にする。DE の上げ下げは USART が行うので、送信のループは変わらない。DE を上げてから送り始めるまでと、送り終えてから下げるまでの時間（DEAT、DEDT）は、トランシーバーの切り替え時間に合わせて数ビット分を取る。状態 LED の処理は消す。START が PC15 に移るので、ボタンの読み取りで GPIOC の入力レジスタも読む
 - 寝るとき: 割り込みを禁止してフラグを確かめ、禁止したまま `__WFI()` で寝て、起きてから許可する（確かめた直後に来た要求で、次の割り込みまで待たされないように）
 - リセット（`F0 D9`）: 何も送らず、逐次解析もリセットしない。解析はパケットがそろうたびに「SYNC 待ち」に戻っており、リセットの要求そのものが保留中の要求だったため。メインループからリセットすると、すでに届き始めた次のパケット（2 回目の `F0 D9` など）を捨ててしまう。ボタンの読み取りは止めない
 - 数: `pad_app_stats`（`requests`、`replies`、`uart_errors`、`sum_errors`、`overflows`、`format_errors`、`dropped`）。デバッガーで読む
@@ -454,7 +475,8 @@ error: #error "CYD UART pad and CYD I2C buttons share a GPIO: set the I2C button
 | SYS | Debug: Serial Wire（PA13、PA14 を SWD に残す） |
 | USART1 | Asynchronous、115200 bps、8 bit、パリティなし、ストップ 1 bit。TX = PC14、RX = PB7（どちらも AF0）。NVIC で USART1 の割り込みを有効 |
 | GPIO（ボタン 12 本） | [Wiring](#stm32c011f4p6) の表のピンを GPIO_Input、Pull-up。User Label は `button_up` など |
-| PC15 | GPIO_Output、初期値 low、User Label `status_led` |
+| PC15 | 今は GPIO_Output、初期値 low、User Label `status_led`。4 線では GPIO_Input、Pull-up、User Label `button_start` に変える |
+| PB6 | 今は `button_start`。4 線では USART1 の Hardware Flow Control（RS485）を有効にして USART1_DE（AF4）にする。Driver Enable の極性は High |
 | PB7 のプル | Pull-up（ケーブルを抜いたときに RX が浮かないように。[Wiring](#stm32c011f4p6)） |
 
 CMake なので、arm-none-eabi-gcc でのビルドと、STM32CubeIDE での利用を両立できる見込みです。LL と CMSIS は CubeMX が `Drivers/` に生成します。
@@ -508,7 +530,7 @@ cmake --preset Debug && cmake --build --preset Debug       # build/Debug/stm32c0
 
 STM32 の基板ができる前に、CYD 側を確かめる案です。
 
-- 3.3V の USB シリアル変換を、CYD の GPIO27（変換の RX へ）、GPIO22（変換の TX へ）、GND につなぐ。電源は CYD と変換の両方から入れない（3.3V はつながない）
+- 3.3V の USB シリアル変換を、CYD の GPIO27（変換の RX へ）、GPIO22（変換の TX へ）、GND につなぐ。電源は CYD と変換の両方から入れない（3.3V はつながない）。CYD にトランシーバーを付けた後は、4 線（全二重）に対応した USB の RS-422/485 変換を使う
 - PC 上の小さなスクリプト（例 Python と pyserial）でパッドのふりをする。要求を解析して、ID、機能、スイッチ読み出しに応答し、キーボードでボタンの状態を変える
 - 同じスクリプトで、SUM の誤り、エスケープの入った応答、応答しない時間を作り、CYD のエラー数と未接続の扱いを確かめる
 
@@ -520,8 +542,11 @@ STM32 の基板ができる前に、CYD 側を確かめる案です。
 - [ ] パッドをつないで起動すると、ID と機能（1 player、12 buttons）がログに出る
 - [ ] 12 ボタンが全部、[Button Map](#button-map) のとおりに効く
 - [ ] 方向キーと A などの同時押しが効く
-- [ ] 状態 LED（PC15）が、電源だけで点灯、接続中は速い点滅、CYD を止めると遅い点滅になる（[Status LED](#status-led)）
-- [ ] 電源を入れて問い合わせが来る前に、LED が点灯したままになる（消えているなら極性が逆。`App/pad_app.c` の `LED_ACTIVE_HIGH` を 0 にする）
+- [ ] （TTL の間だけ）状態 LED（PC15）が、電源だけで点灯、接続中は速い点滅、CYD を止めると遅い点滅になる（[Status LED](#status-led)）
+- [ ] （TTL の間だけ）電源を入れて問い合わせが来る前に、LED が点灯したままになる（消えているなら極性が逆。`App/pad_app.c` の `LED_ACTIVE_HIGH` を 0 にする）
+- [ ] （4 線）オシロスコープかロジックアナライザーで、PB6（DE）がパッドの応答の間だけ high になる。リセット中と起動中は low のまま
+- [ ] （4 線）パッドを抜いた状態でも、CYD の RX にでたらめなバイトが来ない（上りのフェイルセーフ。CYD のエラー数が増えない）
+- [ ] （4 線）PC15 に移した START が効く
 - [ ] ファームが動いている間に SWD のデバッガーをつなぎ、`pad_app_stats` を読める（メインループは `__WFI()` で寝ている）
 - [ ] 2 m のケーブルで数分動かしても、`pad_app_stats` の `uart_errors` と `dropped` が 0 のまま
 - [ ] CYD とのケーブルを抜いたパッドが、RX のノイズで誤動作しない（LED が遅い点滅のまま）
