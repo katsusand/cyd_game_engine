@@ -70,8 +70,8 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
-#define status_led_Pin LL_GPIO_PIN_15
-#define status_led_GPIO_Port GPIOC
+#define button_start_Pin LL_GPIO_PIN_15
+#define button_start_GPIO_Port GPIOC
 #define button_up_Pin LL_GPIO_PIN_0
 #define button_up_GPIO_Port GPIOA
 #define button_down_Pin LL_GPIO_PIN_1
@@ -94,8 +94,6 @@ void Error_Handler(void);
 #define button_F_GPIO_Port GPIOA
 #define button_select_Pin LL_GPIO_PIN_12
 #define button_select_GPIO_Port GPIOA
-#define button_start_Pin LL_GPIO_PIN_6
-#define button_start_GPIO_Port GPIOB
 #ifndef NVIC_PRIORITYGROUP_0
 #define NVIC_PRIORITYGROUP_0         ((uint32_t)0x00000007) /*!< 0 bit  for pre-emption priority,
                                                                  4 bits for subpriority */
