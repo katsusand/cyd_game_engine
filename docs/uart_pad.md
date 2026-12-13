@@ -15,10 +15,13 @@
  |              |   | DE=1 /RE=1  |                                | DE=0 /RE=0  |  |                        |
  | GPIO22 RX    |<--| RO  [U2 rx] |<= up pair A/B =================| DI  [U4 tx] |<-| PC14 USART1 TX         |
  |              |   | DE=0 /RE=0  |  + bias (+120R) at the CYD end | DE  /RE=1   |<-| PB6  USART1 DE (AF4)   |
- | 3.3V, GND    |---+-------------+----------- 3.3V, GND --------->+-------------+--| VDD, VSS               |
+ | GND          |---+-------------+----------- 3.3V, GND --------->+-------------+--| VDD, VSS               |
  +--------------+                                                                   +------------------------+
-                         down pair also goes to the synth's MAX3485 (receive only, sound.md)
+                 the CYD-side MAX3485s, the LDO and the USB-C 5 V input sit on one interface board
+            (it also sends 5 V and the 4 wires to the sound board, sound.md)
 ```
+
+CYD 側の MAX3485 は、電源を兼ねるインターフェイス基板に載せます。この基板は USB-C で 5V を受け、CYD とサウンドボードに 5V を、パッドに LDO で作った 3.3V を送ります（[CYD Interface Board](#cyd-interface-board)）。
 
 プロトコルは JVS のフレーミングとコマンドの番号を借りた「JVS 風」です。JVS との違いは次のとおりです。
 
@@ -51,12 +54,13 @@ English supplement: "JVS-like" means JVS packet framing, escaping, checksum and 
   - 送信だけに使う個は /RE を high にして RO を止める（RO はどこにもつながない）。受信だけに使う個は DE を low にして送信を止める
   - パッドが「受信用」を持つのは、CYD からの問い合わせ（スイッチの読み出し `20`、リセット、ID など）を受けるため。パッドは問い合わせに答えるだけで、自分から送らない。誰がいつ上りの組を駆動するかを CYD の問い合わせで決めているので、受信をなくすと、複数のパッドで上りを分け合えず、4 ms の周期も組めない
   - DE の線に LED（と抵抗）を足すと、パッドが返事をしている間だけ光る（[STM32C011F4P6](#stm32c011f4p6)）
-  - 5V の MAX485 は使わない。RO が 5V になり、ESP32 と RP2040 の入力は 5V に耐えない。CN1 には 3.3V しかない
+  - 5V の MAX485 は使わない。RO が 5V になり、ESP32 と RP2040 の入力は 5V に耐えない
   - 全二重の 1 チップのもの（MAX3491、SP3491 など）でも同じ配線になる（DE、/RE の固定のしかたは同じ）。安い「TTL と RS-485 の変換モジュール」は、半二重で送信の向きを自動で切り替えるものがほとんどで、このままでは使えない
 - **上りのフェイルセーフ**: 誰も駆動していない間（返事の合間、パッドが未接続のとき）、上りの組は浮く。MAX3485 の受信側は線が開放のときは出力が high になるが、終端されて誰も駆動していないときは守れない。終端を付けるなら、CYD の端（U2 の A/B）で A をプルアップ、B をプルダウンするバイアスの抵抗（各 470Ω。終端と合わせて約 374 mV。[CYD Interface Board](#cyd-interface-board)）を付ける
 - **終端**: 2 m、115200 bps なら無くても動くことが多い。付けられるように、上りは CYD の端、下りは線の一番遠い機器の端に 120Ω の場所を用意しておく
-- **ケーブル**: 下りの組、上りの組、3.3V、GND。より対線がよい（LAN ケーブルと RJ45 も候補）。長さの目安は 2 m まで
-- パッドは CYD の CN1 の 3.3V から給電する。STM32C011、トランシーバー、プルアップだけなので、電流は数 mA（トランシーバーの消費は部品で確かめる）
+- **ケーブル**: 下りの組、上りの組、電源（パッドは 3.3V、サウンドボードは 5V）、GND。より対線がよい（LAN ケーブルと RJ45 も候補）。長さの目安は 2 m まで
+- パッドは、インターフェイス基板の LDO が作る 3.3V を線から受ける（[CYD Interface Board](#cyd-interface-board)）。STM32C011、MAX3485 2 個、プルアップだけなので、電流は数 mA
+- サウンドボードは、インターフェイス基板から 5V と 4 線を受ける（[sound.md](sound.md#bus)）
 
 English supplement: decided 2026-12-13: 4-wire full-duplex RS-485. The CYD transceiver always drives the down pair (no direction pin needed on the CYD); replying nodes drive the up pair only while sending, with the pad using USART1 hardware DE on PB6 (AF4). Full duplex keeps the 4 ms poll cycle unchanged (2-wire half duplex would need a CYD DE pin and would not fit 4 ms). It is RS-485, not RS-422: the down pair has a single driver, but several pads take turns driving the up pair via DE, which RS-422 drivers cannot do, so every node uses RS-485 parts. Transceivers (decided 2026-12-13): two 3.3 V half-duplex MAX3485 per node, one transmit-only (/RE high) and one receive-only (DE low); the synth needs one receive-only. The pad keeps its receiver because it only answers the CYD's polls, which is also what lets several pads share the up pair. No 5 V MAX485 (its 5 V RO would hit 3.3 V-only inputs). The MAX3485 receiver is fail-safe only for open inputs, so if the up pair is terminated, add bias resistors at the CYD end. Termination is optional at 2 m / 115200 bps. .ioc and pad firmware support it (2026-12-13); the 4-wire boards are not built yet.
 
@@ -68,7 +72,7 @@ English supplement: decided 2026-12-13: 4-wire full-duplex RS-485. The CYD trans
 | --- | --- | --- | --- |
 | UART1 TX（→ 下りの組） | 27 | CN1 | 送信用の MAX3485（U1）の DI へ。U1 は DE、/RE とも high に固定 |
 | UART1 RX（← 上りの組） | 22 | CN1 | 受信用の MAX3485（U2）の RO から。U2 は DE、/RE とも low に固定。内部プルアップも有効にする |
-| 3.3V | | CN1 | トランシーバーとパッドの電源 |
+| 3.3V | | CN1 | 使わない（インターフェイス基板は自分の LDO の 3.3V を使う） |
 | GND | | CN1 | |
 
 - TTL のころの直列 100Ω は、トランシーバーとの間では要らない
@@ -76,42 +80,62 @@ English supplement: decided 2026-12-13: 4-wire full-duplex RS-485. The CYD trans
 
 #### CYD Interface Board
 
-CYD の CN1 と線のあいだに置く、MAX3485 を 2 個載せた開発用の基板です（2026-12-13 に決定）。外とのつなぎはピンヘッダーで出し、コネクターとケーブル（RJ45、JST、丸型など）は、使うときに変換ケーブルで決めます。
+CYD の横に置く、電源と線のインターフェイスを兼ねた開発用の基板です（2026-12-13 に決定）。
+
+- USB-C で 5V を受け、CYD とサウンドボードに 5V を送る
+- 基板の LDO で 5V から 3.3V を作り、自分の MAX3485 とパッドに使う。CYD の CN1 の 3.3V は使わない（つながない。2 つのレギュレーターの出力どうしをつながないため）
+- 4 線の RS-485 を、パッド用とサウンドボード用のコネクターに並列に出す（星形。2 m、115200 bps なら問題ない）
+- 外とのつなぎはピンヘッダーで出し、コネクターとケーブル（RJ45、JST、丸型など）は、使うときに変換ケーブルで作る
 
 ```text
+ J0 USB-C ── F0 PTC ──┬─ TVS, C 10µF+ ─────────────────────── 5V rail
+   CC1, CC2: 5.1k each → GND                                    │
+                                                                ├── (D1) ── J5 5V → CYD P1 VIN
+                                                                ├── F2 PTC ─ J6 5V → sound board
+                                                                └── U5 LDO 3.3V ── 3V3 rail
  J1 (from CYD CN1)            U1 MAX3485 (tx only)
-  GPIO27 ──┬────────────────── DI          A ───────── J2 DOWN_A
-           R1 10k → 3.3V       DE, /RE = 3.3V  B ───── J2 DOWN_B
+  GPIO27 ──┬────────────────── DI          A ──────── J2/J6 DOWN_A
+           R1 10k → 3V3        DE, /RE = 3V3   B ──── J2/J6 DOWN_B
                                RO: no connect
                               U2 MAX3485 (rx only)
-  GPIO22 ───────────────────── RO          A ──┬────── J2 UP_A
-                               DE, /RE = GND    ├ R3 470Ω → 3.3V
-                               DI = GND    B ──┼────── J2 UP_B
+  GPIO22 ───────────────────── RO          A ──┬───── J2/J6 UP_A
+                               DE, /RE = GND    ├ R3 470Ω → 3V3
+                               DI = GND    B ──┼───── J2/J6 UP_B
                                                ├ R4 470Ω → GND
                                                └ JP1 + R5 120Ω (A-B)
-  3.3V ───┬── C1, C2 0.1µF, C3 10µF ── F1 PTC ── J2 3V3
-  GND  ───┴────────────────────────────────────── J2 GND
+  3V3 rail ── C1, C2 0.1µF (U1, U2) ── F1 PTC ── J2 3V3 → pad
+  GND: J0, J1, J2, J5, J6 common
 ```
 
 | 記号 | 部品 | 役目 |
 | --- | --- | --- |
-| J1 | 1x4 ピンヘッダー（2.54 mm） | CYD の CN1 から: GND、GPIO22、GPIO27、3.3V。CN1 側のケーブルの並びは CYD の基板の印字で確かめる |
-| J2 | 1x6 ピンヘッダー（2.54 mm） | 線へ: 3V3、GND、DOWN_A、DOWN_B、UP_A、UP_B。組の 2 本を隣どうしに並べる |
-| U1 | MAX3485 | 送信用。DI ← GPIO27、DE と /RE は 3.3V に固定（いつも下りの組を駆動）。RO はつながない |
+| J0 | USB-C のレセプタクル（電源だけ） | 5V の受電。CC1 と CC2 に、それぞれ別の 5.1kΩ を付けて GND に落とす（これがないと、C-C ケーブルの充電器は 5V を出さない）。データの線は使わない |
+| F0 | ポリスイッチ（PTC） | 5V の入口。値は全体の電流（CYD、サウンドボード、パッド）で決める |
+| （入口） | TVS（5V 用）、10 µF 以上のコンデンサー | 5V の入口のサージと、挿したときの揺れの対策 |
+| J5 | ピンヘッダー（5V、GND） | CYD へ 5V を送る。CYD の P1（VIN、TX、RX、GND）の VIN と GND へ、変換ケーブルでつなぐ。P1 の TX と RX（UART0、ログ用）はつながない |
+| D1 | ショットキーダイオード（任意。ジャンパーで外せるように） | CYD の USB を書き込みのために挿したとき、CYD の USB の 5V とこの基板の 5V がぶつからないように |
+| J6 | ピンヘッダー（5V、GND、DOWN_A、DOWN_B、UP_A、UP_B） | サウンドボードへ。並びはサウンドボードの設計に合わせる。パッド用の J2（3V3）と挿し間違えないように、ピン数か並びを J2 と変える |
+| F2 | ポリスイッチ（PTC） | J6 の 5V へ。値はサウンドボードの最大の電流で決める |
+| U5 | 3.3V の LDO（150〜300 mA。AP2112K-3.3、XC6220 など） | 5V から 3V3 を作る。U1、U2、パッドに使う。入力と出力にデータシートどおりのコンデンサー |
+| J1 | 1x3 ピンヘッダー（2.54 mm） | CYD の CN1 から: GND、GPIO22、GPIO27。CN1 の 3.3V はつながない。CN1 側のケーブルの並びは CYD の基板の印字で確かめる |
+| J2 | 1x6 ピンヘッダー（2.54 mm） | パッドへ: 3V3、GND、DOWN_A、DOWN_B、UP_A、UP_B。組の 2 本を隣どうしに並べる。パッドの基板の J1、J2 と同じ並び |
+| U1 | MAX3485 | 送信用。DI ← GPIO27、DE と /RE は 3V3 に固定（いつも下りの組を駆動）。RO はつながない |
 | U2 | MAX3485 | 受信用。RO → GPIO22、DE と /RE は GND に固定。使わない DI は GND に落とす |
 | R1 | 10kΩ | GPIO27 のプルアップ。CYD の起動中や、UART パッドを使わない設定のときに、下りをアイドル（high）に保つ |
-| R3、R4 | 470Ω | 上りの組のバイアス（A を 3.3V へ、B を GND へ）。誰も駆動していないときに U2 の RO を high にする |
+| R3、R4 | 470Ω | 上りの組のバイアス（A を 3V3 へ、B を GND へ）。誰も駆動していないときに U2 の RO を high にする |
 | R5、JP1 | 120Ω と 2 ピンのジャンパー | 上りの組の終端。ジャンパーで入れたり外したりする |
-| F1 | ポリスイッチ（PTC、100〜200 mA 程度） | J2 の 3V3 へ。ケーブルの先で短絡しても、CYD の 3.3V のレギュレーターを落とさない |
-| C1、C2、C3 | 0.1 µF ×2、10 µF | U1、U2 のそばに 0.1 µF ずつ、全体に 10 µF |
-| （任意） | RS-485 用の TVS（SM712 など） | ケーブルが箱の外に出るときのために、J2 の A/B に場所だけ用意する |
+| F1 | ポリスイッチ（PTC、100〜200 mA 程度） | J2 の 3V3 へ。ケーブルの先で短絡しても、U5 が落ちないように |
+| C1、C2 | 0.1 µF ×2 | U1、U2 のそばに 1 個ずつ |
+| （任意） | RS-485 用の TVS（SM712 など） | ケーブルが箱の外に出るときのために、J2、J6 の A/B に場所だけ用意する |
 
 - バイアスの値: 終端を入れると、差動の電圧は 3.3V × 120 / (470 + 470 + 120) ≒ 374 mV で、MAX3485 が high と判定する 200 mV を余裕を持って超える。終端を外すと、ほぼ 3.3V の差になる。どちらの場合も、パッドの MAX3485 は問題なく上書きして駆動できる
 - 下りの組は、ここでは終端しない。U1 はいつも駆動しているので、120Ω を付けるとずっと 15〜20 mA 流れる。2 m、115200 bps なら、終端なしで足りる
-- シンセは、J2 から出る下りの組に、変換ケーブルで分けてつなぐ（星形でよい。2 m、115200 bps なら問題ない）
-- 消費: MAX3485 2 個とプルアップで数 mA。パッドへ出す 3V3 も数 mA
+- 3V3 の消費: MAX3485 2 個、プルアップ、パッド（STM32C011 と MAX3485 2 個）で十数 mA まで
+- 電源の順番: CYD、この基板の 3V3、サウンドボードは同じ 5V から同時に上がる。CYD の GPIO と U1、U2 は同じ 3.3V の高さなので、レベル変換は要らない
+- **実機で要確認**: CYD の P1 の VIN と USB の 5V が、基板の上でどうつながっているか（ダイオードの有無）。それによって D1 が要るかを決める。確かめるまでは、CYD の USB とこの基板の USB-C を同時に挿さない
+- 未定: サウンドボードの最大の電流（F0、F2 の値と、USB-C の電源に要る電流が決まる）と、J6 の並び（サウンドボードの設計に合わせる）
 
-English supplement: a dev board between CYD CN1 and the cable. J1 1x4 header from CN1, J2 1x6 header to the line (3V3, GND, DOWN_A/B, UP_A/B); connectors and cables are made as adapter cables. U1 MAX3485 tx-only (DE, /RE high), U2 rx-only (DE, /RE low, DI to GND). 10k pull-up on GPIO27; 470R bias on the up pair (374 mV with the jumpered 120R termination); no termination on the always-driven down pair (it would draw 15-20 mA); PTC on the 3V3 sent to the pad; optional TVS footprint. The synth taps the down pair via the adapter cable (star is fine at 2 m).
+English supplement: the interface board is also the power board (decided 2026-12-13). USB-C (5.1k Rd on CC1 and CC2 separately, power only) supplies 5 V to the CYD (P1 VIN, optional Schottky against back-feed from the CYD's own USB, to be checked on the board) and to the sound board (J6: 5 V, GND and the 4-wire RS-485). An on-board 3.3 V LDO (U5) powers U1/U2 and the pad (J2: 3V3, GND, 4 wires); the CYD CN1 3.3 V is left unconnected so two regulators are never tied. Pad and sound connectors are in parallel (star). J6 must differ from J2 in pin count or order so 5 V cannot reach the pad. Open: the sound board's peak current (sets F0/F2 and the USB-C source rating) and J6's pin order.
 
 **実機の基板で要確認**です。GPIO27 と GPIO22 は、I2C エキスパンダーの SDA と SCL（[ge_input.md](ge_input.md#external-buttons-i2c-expander)）と同じピンなので、UART パッドと I2C ボタンは同時には使えません（Kconfig で片方だけを有効にする。同じピンで両方を有効にすると、ビルドが止まる。[Kconfig](#kconfig)）。
 
@@ -626,6 +650,8 @@ STM32 の基板ができる前に、CYD 側を確かめる案です。
 - [ ] 2 m のケーブルで数分動かしても、`pad_app_stats` の `uart_errors` と `dropped` が 0 のまま
 - [ ] CYD とのケーブルを抜いたパッドが、RX のノイズで誤動作しない（下りのフェイルセーフ。`pad_app_stats` の `uart_errors` が増えない）
 - [ ] パッドを挿し直したとき（3.3V も一緒につながる）に、CYD がリセットしない（突入電流で電圧が下がらない）
+- [ ] インターフェイス基板: C-C ケーブルの USB 充電器で 5V が出る（CC の 5.1kΩ）。CYD、サウンドボード、パッドが同時に動く
+- [ ] CYD の P1 の VIN と USB の 5V のつながりを確かめ、D1 が要るかを決める
 - [ ] 動かしている途中でパッドを抜くと、押していたボタンが残らない（`held` が 0 になる）。挿し直すと、約 1 秒で復帰し、ログに出る
 - [ ] 2 m のケーブルで、エラーの数が増えない（数分ボタンを押し続けて確かめる）
 - [ ] パッドをつないでも、入力タスクで fps が落ちない（30 Hz と 60 Hz で `fps`、`dropped ticks` を見る）
