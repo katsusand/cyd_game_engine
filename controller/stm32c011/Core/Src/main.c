@@ -187,7 +187,7 @@ static void MX_USART1_UART_Init(void)
   GPIO_InitStruct.Mode = LL_GPIO_MODE_ALTERNATE;
   GPIO_InitStruct.Speed = LL_GPIO_SPEED_FREQ_LOW;
   GPIO_InitStruct.OutputType = LL_GPIO_OUTPUT_PUSHPULL;
-  GPIO_InitStruct.Pull = LL_GPIO_PULL_UP;
+  GPIO_InitStruct.Pull = LL_GPIO_PULL_NO;
   GPIO_InitStruct.Alternate = LL_GPIO_AF_4;
   LL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
@@ -211,8 +211,8 @@ static void MX_USART1_UART_Init(void)
   LL_USART_SetRXFIFOThreshold(USART1, LL_USART_FIFOTHRESHOLD_1_8);
   LL_USART_EnableDEMode(USART1);
   LL_USART_SetDESignalPolarity(USART1, LL_USART_DE_POLARITY_HIGH);
-  LL_USART_SetDEAssertionTime(USART1, 0);
-  LL_USART_SetDEDeassertionTime(USART1, 0);
+  LL_USART_SetDEAssertionTime(USART1, 16);
+  LL_USART_SetDEDeassertionTime(USART1, 16);
   LL_USART_DisableFIFO(USART1);
   LL_USART_ConfigAsyncMode(USART1);
 
