@@ -9,15 +9,15 @@
 **線は RS-485 の差動の 4 線（全二重）にします**（2026-12-13 に決定。[Physical Layer](#physical-layer)）。UART の信号はそのままで、各機器にトランシーバーを付けて差動にします。CYD から各機器への 1 組（下り）と、各機器から CYD への 1 組（上り）に分け、上りは返事をする機器が自分の番のときだけ DE で駆動します。これで、返事のできる機器を同じ線に何台もつなげます。CYD のピン、プロトコル、4 ms の周期は変わりません。**`.ioc` とパッドのファームは 4 線に対応しました（2026-12-13）。基板はまだ作っていません**（今の TTL の基板にこのファームを書かない。[STM32C011F4P6](#stm32c011f4p6)）。
 
 ```text
-  CYD (ESP32)          xcvr                 cable (~2 m)                 xcvr      UART pad (STM32C011F4P6)
- +--------------+    +------+                                          +------+   +------------------------+
- | GPIO27 TX    |--->| DI   |== down pair (Y/Z -> A/B) ===============>| RO   |-->| PB7  USART1 RX         |
- | GPIO22 RX    |<---| RO   |<= up pair (A/B <- Y/Z) ==================| DI   |<--| PC14 USART1 TX         |
- |              |    | DE=1 |                                          | DE   |<--| PB6  USART1 DE (AF4)   |
- |              |    | RE=0 |   + bias / 120R on the up pair (CYD end) | RE=0 |   | PA0..PC15: 12 buttons  |
- | 3.3V, GND    |----+------+-------------- 3.3V, GND ---------------->+------+---| VDD, VSS               |
- +--------------+                                                                 +------------------------+
-                                  down pair also goes to the synth's receiver (sound.md)
+  CYD (ESP32)        MAX3485 x2              cable (~2 m)            MAX3485 x2      UART pad (STM32C011F4P6)
+ +--------------+   +-------------+                                +-------------+  +------------------------+
+ | GPIO27 TX    |-->| DI  [U1 tx] |== down pair A/B ==============>| RO  [U3 rx] |->| PB7  USART1 RX         |
+ |              |   | DE=1 /RE=1  |                                | DE=0 /RE=0  |  |                        |
+ | GPIO22 RX    |<--| RO  [U2 rx] |<= up pair A/B =================| DI  [U4 tx] |<-| PC14 USART1 TX         |
+ |              |   | DE=0 /RE=0  |  + bias (+120R) at the CYD end | DE  /RE=1   |<-| PB6  USART1 DE (AF4)   |
+ | 3.3V, GND    |---+-------------+----------- 3.3V, GND --------->+-------------+--| VDD, VSS               |
+ +--------------+                                                                   +------------------------+
+                         down pair also goes to the synth's MAX3485 (receive only, sound.md)
 ```
 
 プロトコルは JVS のフレーミングとコマンドの番号を借りた「JVS 風」です。JVS との違いは次のとおりです。
@@ -40,16 +40,25 @@ English supplement: "JVS-like" means JVS packet framing, escaping, checksum and 
 - **上りの組（各機器 → CYD）**: 返事のできる機器（パッド）は、送っている間だけ DE を high にして駆動し、それ以外は線を離す。パッドの DE は USART1 のハードウェアの DE（PB6、AF4）で、送信の始まりと終わりに USART が自動で切り替える。ファームが止まっても線をふさがない
 - **全二重なので、4 ms の周期の設計は変わらない**: パッドの応答を上りで受けている間に、下りでシンセのパケットを送れる（[sound.md](sound.md#poll-cycle)）。2 線の半二重にしなかったのは、CYD に DE の空きピンがないことと、送信と受信を順番にすると 4 ms に収まらない（約 4.2 ms）ため
 - **RS-422 ではなく RS-485**: 下りの組は送信器が CYD の 1 台だけなので RS-422 でも足りるが、上りの組は複数のパッドが DE で順番に駆動する。これは RS-485 の使い方で、RS-422 の送信器（切り離せず、ぶつかることを想定していない）は上りに使えない。そこで、全部の機器を RS-485 のトランシーバーにそろえる
-- **上りのフェイルセーフ**: 誰も駆動していない間（返事の合間、パッドが未接続のとき）、上りの組は浮く。CYD の受信側がでたらめなバイトを受けないように、アイドル時のフェイルセーフ（線が開放、短絡、終端されて誰も駆動していないときに、受信の出力が high になる）の付いたトランシーバーを使うか、CYD の端で A をプルアップ、B をプルダウンするバイアスの抵抗を付ける。古い MAX3485、MAX3491 の系統は開放のときしか守れないので、終端を付けるならバイアスの抵抗が要る
+- **トランシーバー: MAX3485 を送信用と受信用に 2 個ずつ使う**（2026-12-13 に決定。手持ちが多いため）。MAX3485 は 3.3V で動く半二重（A/B が 1 組）の RS-485 なので、1 個では 4 線にならない。下りの組と上りの組に 1 個ずつ、片方は送信だけ、もう片方は受信だけに使う
+
+  | 機器 | 下りの組（CYD → 各機器） | 上りの組（各機器 → CYD） | 個数 |
+  | --- | --- | --- | --- |
+  | CYD | U1 送信用: DI ← GPIO27、DE = high 固定、/RE = high 固定（受信は止める） | U2 受信用: RO → GPIO22、DE = low 固定、/RE = low 固定 | 2 |
+  | パッド | U3 受信用: RO → PB7、DE = low 固定、/RE = low 固定 | U4 送信用: DI ← PC14、DE ← PB6（外付けのプルダウン）、/RE = high 固定 | 2 |
+  | シンセ | 受信用: RO → XIAO の D7（GPIO1）、DE = low 固定、/RE = low 固定 | つながない | 1 |
+
+  - 送信だけに使う個は /RE を high にして RO を止める（RO はどこにもつながない）。受信だけに使う個は DE を low にして送信を止める
+  - パッドが「受信用」を持つのは、CYD からの問い合わせ（スイッチの読み出し `20`、リセット、ID など）を受けるため。パッドは問い合わせに答えるだけで、自分から送らない。誰がいつ上りの組を駆動するかを CYD の問い合わせで決めているので、受信をなくすと、複数のパッドで上りを分け合えず、4 ms の周期も組めない
+  - DE の線に LED（と抵抗）を足すと、パッドが返事をしている間だけ光る（[STM32C011F4P6](#stm32c011f4p6)）
+  - 5V の MAX485 は使わない。RO が 5V になり、ESP32 と RP2040 の入力は 5V に耐えない。CN1 には 3.3V しかない
+  - 全二重の 1 チップのもの（MAX3491、SP3491 など）でも同じ配線になる（DE、/RE の固定のしかたは同じ）。安い「TTL と RS-485 の変換モジュール」は、半二重で送信の向きを自動で切り替えるものがほとんどで、このままでは使えない
+- **上りのフェイルセーフ**: 誰も駆動していない間（返事の合間、パッドが未接続のとき）、上りの組は浮く。MAX3485 の受信側は線が開放のときは出力が high になるが、終端されて誰も駆動していないときは守れない。終端を付けるなら、CYD の端（U2 の A/B）で A をプルアップ、B をプルダウンするバイアスの抵抗（例 各 680Ω 程度。終端と合わせて差が 200 mV 以上になるように）を付ける
 - **終端**: 2 m、115200 bps なら無くても動くことが多い。付けられるように、上りは CYD の端、下りは線の一番遠い機器の端に 120Ω の場所を用意しておく
-- **トランシーバー**: 3.3V で動く、全二重の RS-485 で DE と /RE の付いたもの（MAX3491、SP3491 の系統、または同等品）を、全部の機器で 1 種類にそろえる。CYD は DE を high に、シンセは DE を low に固定し、パッドは PB6 で DE を動かす。部品は基板を作るときに決める
-  - DE のない全二重のもの（MAX3490 など）は、CYD とシンセには使えるが、パッドには使えない
-  - 半二重（2 線）のもの（MAX3485、SP3485 など）は、1 つでは 4 線にならない。送信用と受信用に 2 つ使えば組める。シンセの受信だけなら 1 つで足りる
-  - 安い「TTL と RS-485 の変換モジュール」は、半二重で送信の向きを自動で切り替えるものがほとんどで、このままでは使えない
 - **ケーブル**: 下りの組、上りの組、3.3V、GND。より対線がよい（LAN ケーブルと RJ45 も候補）。長さの目安は 2 m まで
 - パッドは CYD の CN1 の 3.3V から給電する。STM32C011、トランシーバー、プルアップだけなので、電流は数 mA（トランシーバーの消費は部品で確かめる）
 
-English supplement: decided 2026-12-13: 4-wire full-duplex RS-485. The CYD transceiver always drives the down pair (no direction pin needed on the CYD); replying nodes drive the up pair only while sending, with the pad using USART1 hardware DE on PB6 (AF4). Full duplex keeps the 4 ms poll cycle unchanged (2-wire half duplex would need a CYD DE pin and would not fit 4 ms). It is RS-485, not RS-422: the down pair has a single driver, but several pads take turns driving the up pair via DE, which RS-422 drivers cannot do, so every node uses the same full-duplex RS-485 transceiver with DE and /RE (MAX3491 / SP3491 class). The up pair needs idle-bus fail-safe receivers or bias resistors at the CYD end because it floats between replies. Termination is optional at 2 m / 115200 bps. .ioc and pad firmware support it (2026-12-13); the 4-wire boards are not built yet.
+English supplement: decided 2026-12-13: 4-wire full-duplex RS-485. The CYD transceiver always drives the down pair (no direction pin needed on the CYD); replying nodes drive the up pair only while sending, with the pad using USART1 hardware DE on PB6 (AF4). Full duplex keeps the 4 ms poll cycle unchanged (2-wire half duplex would need a CYD DE pin and would not fit 4 ms). It is RS-485, not RS-422: the down pair has a single driver, but several pads take turns driving the up pair via DE, which RS-422 drivers cannot do, so every node uses RS-485 parts. Transceivers (decided 2026-12-13): two 3.3 V half-duplex MAX3485 per node, one transmit-only (/RE high) and one receive-only (DE low); the synth needs one receive-only. The pad keeps its receiver because it only answers the CYD's polls, which is also what lets several pads share the up pair. No 5 V MAX485 (its 5 V RO would hit 3.3 V-only inputs). The MAX3485 receiver is fail-safe only for open inputs, so if the up pair is terminated, add bias resistors at the CYD end. Termination is optional at 2 m / 115200 bps. .ioc and pad firmware support it (2026-12-13); the 4-wire boards are not built yet.
 
 ## Wiring
 
@@ -57,8 +66,8 @@ English supplement: decided 2026-12-13: 4-wire full-duplex RS-485. The CYD trans
 
 | 信号 | GPIO | コネクタ | 注意 |
 | --- | --- | --- | --- |
-| UART1 TX（→ 下りの組） | 27 | CN1 | トランシーバーの DI へ。トランシーバーの DE は high に固定 |
-| UART1 RX（← 上りの組） | 22 | CN1 | トランシーバーの RO から。/RE は low に固定。内部プルアップも有効にする |
+| UART1 TX（→ 下りの組） | 27 | CN1 | 送信用の MAX3485（U1）の DI へ。U1 は DE、/RE とも high に固定 |
+| UART1 RX（← 上りの組） | 22 | CN1 | 受信用の MAX3485（U2）の RO から。U2 は DE、/RE とも low に固定。内部プルアップも有効にする |
 | 3.3V | | CN1 | トランシーバーとパッドの電源 |
 | GND | | CN1 | |
 
@@ -79,9 +88,9 @@ TSSOP20 で、I/O のパッドは 18 本です。SWD（PA13、PA14）と NRST（
 
 | ピン | 用途 | User Label | 設定 |
 | --- | --- | --- | --- |
-| PB7 | USART1 RX（← トランシーバーの RO） | | AF0、内部プルアップ（下を参照） |
-| PC14 | USART1 TX（→ トランシーバーの DI） | | AF0 |
-| PB6 | USART1 DE（→ トランシーバーの DE） | | AF4。DE は high で送信。外付けのプルダウン（下を参照） |
+| PB7 | USART1 RX（← 受信用の MAX3485 U3 の RO） | | AF0、内部プルアップ（下を参照） |
+| PC14 | USART1 TX（→ 送信用の MAX3485 U4 の DI） | | AF0 |
+| PB6 | USART1 DE（→ U4 の DE） | | AF4。DE は high で送信。外付けのプルダウン（下を参照） |
 | PA0 | UP | `button_up` | 入力、内部プルアップ |
 | PA1 | DOWN | `button_down` | 同上 |
 | PA2 | LEFT | `button_left` | 同上 |
@@ -104,8 +113,8 @@ TSSOP20 で、I/O のパッドは 18 本です。SWD（PA13、PA14）と NRST（
 - PB7（USART1 RX）は内部プルアップを有効にしてある。トランシーバーの RO が駆動するので、ふつうは要らないが保険として残す。TX（PC14）は自分で駆動するのでプルなし
 - PB6（DE）には外付けのプルダウン（10kΩ 程度）を付ける。リセット中と起動中はピンが不定（アナログの入力）なので、その間は上りの組を離しておくため。ほかのパッドの返事をふさがない
 - 今の `.ioc` は PB6 の内部プルを Pull-up にしている。DE の線には合わないので、CubeMX で No pull（か Pull-down）に変える（ユーザーの作業。USART が動いている間は USART が DE を駆動するので、影響するのは設定してから USART を有効にするまでの短い間だけ）
-- DE の切り替えの時間（DEAT、DEDT）は、今の `.ioc` では 0。トランシーバーの送信を有効にする時間が始まりのビットに食い込むので、CubeMX で 16（1/16 ビット単位なので 1 ビット、約 8.7 µs）程度にするとよい（ユーザーの作業）
-- トランシーバーの /RE は low に固定する（いつも受ける）。自分の送信を自分で受けないのは、全二重のトランシーバーでは送信と受信が別の組だから
+- DE の切り替えの時間（DEAT、DEDT）は、今の `.ioc` では 0。トランシーバーの送信を有効にする時間が始まりのビットに食い込むので、16（1/16 ビット単位なので 1 ビット、約 8.7 µs）程度にするとよい（ユーザーの作業）。CubeMX では USART1 の Parameter Settings の Advanced Parameters にある Assertion Time と Deassertion Time（Mode が Hardware Flow Control (RS485) のときだけ出る。0〜31）。既定値の 0 のままだと `.ioc` には行が書かれない
+- 受信用（U3）の /RE は low、DE は low に固定する（いつも受ける）。送信用（U4）の /RE は high に固定する。自分の送信を自分で受けないのは、送信と受信が別のチップと別の組だから
 - 状態 LED はなくした。付けたいときは、DE の線に LED（と抵抗）を足す。返事をしている間だけ光るので、通信中は薄く光り、未接続では消える（電源が入っていることは表せない）。DE の線の駆動力とトランシーバーの入力で確かめる
 - PA14-BOOT0 の起動条件（オプションバイトの設定によっては、起動時の PA14 の状態で起動先が変わる）は、書き込みのときにデータシートとオプションバイトで確かめる
 
