@@ -112,13 +112,13 @@ TSSOP20 で、I/O のパッドは 18 本です。SWD（PA13、PA14）と NRST（
 - PC14 と PC15 は LSE（32.768 kHz の水晶）の端子と兼用で、出力の駆動力が小さい。PC14 の TX はトランシーバーの DI（CMOS 入力）を駆動するだけなので足りる。PC15 はボタンの入力なので問題ない
 - PB7（USART1 RX）は内部プルアップを有効にしてある。トランシーバーの RO が駆動するので、ふつうは要らないが保険として残す。TX（PC14）は自分で駆動するのでプルなし
 - PB6（DE）には外付けのプルダウン（10kΩ 程度）を付ける。リセット中と起動中はピンが不定（アナログの入力）なので、その間は上りの組を離しておくため。ほかのパッドの返事をふさがない
-- 今の `.ioc` は PB6 の内部プルを Pull-up にしている。DE の線には合わないので、CubeMX で No pull（か Pull-down）に変える（ユーザーの作業。USART が動いている間は USART が DE を駆動するので、影響するのは設定してから USART を有効にするまでの短い間だけ）
-- DE の切り替えの時間（DEAT、DEDT）は、今の `.ioc` では 0。トランシーバーの送信を有効にする時間が始まりのビットに食い込むので、16（1/16 ビット単位なので 1 ビット、約 8.7 µs）程度にするとよい（ユーザーの作業）。CubeMX では USART1 の Parameter Settings の Advanced Parameters にある Assertion Time と Deassertion Time（Mode が Hardware Flow Control (RS485) のときだけ出る。0〜31）。既定値の 0 のままだと `.ioc` には行が書かれない
+- PB6 の内部プルは No pull（DE の線なので、外付けのプルダウンに任せる）
+- DE の切り替えの時間（DEAT、DEDT）は両方 16（1/16 ビット単位なので 1 ビット、約 8.7 µs）。DE を上げてから開始ビットまで、最後のストップビットから DE を下げるまでに 1 ビットずつ余裕を置き、MAX3485 の送信が有効になる時間が開始ビットに食い込まないようにする。CubeMX では USART1 の Parameter Settings の Advanced Parameters にある Assertion Time と Deassertion Time（Mode が Hardware Flow Control (RS485) のときだけ出る。0〜31）。既定値の 0 のままだと `.ioc` には行が書かれない
 - 受信用（U3）の /RE は low、DE は low に固定する（いつも受ける）。送信用（U4）の /RE は high に固定する。自分の送信を自分で受けないのは、送信と受信が別のチップと別の組だから
 - 状態 LED はなくした。付けたいときは、DE の線に LED（と抵抗）を足す。返事をしている間だけ光るので、通信中は薄く光り、未接続では消える（電源が入っていることは表せない）。DE の線の駆動力とトランシーバーの入力で確かめる
 - PA14-BOOT0 の起動条件（オプションバイトの設定によっては、起動時の PA14 の状態で起動先が変わる）は、書き込みのときにデータシートとオプションバイトで確かめる
 
-English supplement: pins follow controller/stm32c011/stm32c011.ioc (source of truth). Changed 2026-12-13 (.ioc and firmware done): PB6 is USART1_DE (AF4) with an external pull-down, START is on PC15, and the status LED is gone (optionally an LED on the DE line). Do not flash this firmware onto the old TTL board, where START is wired to PB6. Still to tweak in CubeMX: PB6 pull-up -> no pull, DEAT/DEDT 0 -> about 16. Buttons have external ~10k pull-ups plus internal pull-ups as insurance. Leave the multi-bonded PA9/PA10 unconfigured. PC14/PC15 are LSE pins with weak drive (fine for TX into a transceiver and a button input).
+English supplement: pins follow controller/stm32c011/stm32c011.ioc (source of truth). Changed 2026-12-13 (.ioc and firmware done): PB6 is USART1_DE (AF4) with an external pull-down, START is on PC15, and the status LED is gone (optionally an LED on the DE line). Do not flash this firmware onto the old TTL board, where START is wired to PB6. PB6 has no internal pull; DEAT/DEDT are 16 (one bit each). Buttons have external ~10k pull-ups plus internal pull-ups as insurance. Leave the multi-bonded PA9/PA10 unconfigured. PC14/PC15 are LSE pins with weak drive (fine for TX into a transceiver and a button input).
 
 ## Packet Format
 
@@ -474,7 +474,7 @@ error: #error "CYD UART pad and CYD I2C buttons share a GPIO: set the I2C button
 | USART1 | Asynchronous、115200 bps、8 bit、パリティなし、ストップ 1 bit。TX = PC14、RX = PB7（どちらも AF0）。NVIC で USART1 の割り込みを有効 |
 | GPIO（ボタン 12 本） | [Wiring](#stm32c011f4p6) の表のピンを GPIO_Input、Pull-up。User Label は `button_up` など |
 | PC15 | GPIO_Input、Pull-up、User Label `button_start` |
-| PB6 | USART1 の Hardware Flow Control（RS485）で USART1_DE（AF4）。Driver Enable の極性は High。DEAT と DEDT は今 0（約 16 にするとよい）。内部プルは今 Pull-up（No pull にするとよい）。[STM32C011F4P6](#stm32c011f4p6) |
+| PB6 | USART1 の Hardware Flow Control（RS485）で USART1_DE（AF4）。Driver Enable の極性は High。DEAT と DEDT は 16。内部プルは No pull。[STM32C011F4P6](#stm32c011f4p6) |
 | PB7 のプル | Pull-up（ケーブルを抜いたときに RX が浮かないように。[Wiring](#stm32c011f4p6)） |
 
 CMake なので、arm-none-eabi-gcc でのビルドと、STM32CubeIDE での利用を両立できる見込みです。LL と CMSIS は CubeMX が `Drivers/` に生成します。
