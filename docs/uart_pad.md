@@ -53,7 +53,7 @@ English supplement: "JVS-like" means JVS packet framing, escaping, checksum and 
   - DE の線に LED（と抵抗）を足すと、パッドが返事をしている間だけ光る（[STM32C011F4P6](#stm32c011f4p6)）
   - 5V の MAX485 は使わない。RO が 5V になり、ESP32 と RP2040 の入力は 5V に耐えない。CN1 には 3.3V しかない
   - 全二重の 1 チップのもの（MAX3491、SP3491 など）でも同じ配線になる（DE、/RE の固定のしかたは同じ）。安い「TTL と RS-485 の変換モジュール」は、半二重で送信の向きを自動で切り替えるものがほとんどで、このままでは使えない
-- **上りのフェイルセーフ**: 誰も駆動していない間（返事の合間、パッドが未接続のとき）、上りの組は浮く。MAX3485 の受信側は線が開放のときは出力が high になるが、終端されて誰も駆動していないときは守れない。終端を付けるなら、CYD の端（U2 の A/B）で A をプルアップ、B をプルダウンするバイアスの抵抗（例 各 680Ω 程度。終端と合わせて差が 200 mV 以上になるように）を付ける
+- **上りのフェイルセーフ**: 誰も駆動していない間（返事の合間、パッドが未接続のとき）、上りの組は浮く。MAX3485 の受信側は線が開放のときは出力が high になるが、終端されて誰も駆動していないときは守れない。終端を付けるなら、CYD の端（U2 の A/B）で A をプルアップ、B をプルダウンするバイアスの抵抗（各 470Ω。終端と合わせて約 374 mV。[CYD Interface Board](#cyd-interface-board)）を付ける
 - **終端**: 2 m、115200 bps なら無くても動くことが多い。付けられるように、上りは CYD の端、下りは線の一番遠い機器の端に 120Ω の場所を用意しておく
 - **ケーブル**: 下りの組、上りの組、3.3V、GND。より対線がよい（LAN ケーブルと RJ45 も候補）。長さの目安は 2 m まで
 - パッドは CYD の CN1 の 3.3V から給電する。STM32C011、トランシーバー、プルアップだけなので、電流は数 mA（トランシーバーの消費は部品で確かめる）
@@ -72,7 +72,46 @@ English supplement: decided 2026-12-13: 4-wire full-duplex RS-485. The CYD trans
 | GND | | CN1 | |
 
 - TTL のころの直列 100Ω は、トランシーバーとの間では要らない
-- CYD の起動中は GPIO27 が不定になるが、パッドとシンセは SYNC（`E0`）と SUM で捨てるので害はない。気になるなら GPIO27 にプルアップを付ける
+- CYD の起動中は GPIO27 が不定になるが、パッドとシンセは SYNC（`E0`）と SUM で捨てるので害はない。基板では GPIO27 にプルアップを付ける（[CYD Interface Board](#cyd-interface-board)）
+
+#### CYD Interface Board
+
+CYD の CN1 と線のあいだに置く、MAX3485 を 2 個載せた開発用の基板です（2026-12-13 に決定）。外とのつなぎはピンヘッダーで出し、コネクターとケーブル（RJ45、JST、丸型など）は、使うときに変換ケーブルで決めます。
+
+```text
+ J1 (from CYD CN1)            U1 MAX3485 (tx only)
+  GPIO27 ──┬────────────────── DI          A ───────── J2 DOWN_A
+           R1 10k → 3.3V       DE, /RE = 3.3V  B ───── J2 DOWN_B
+                               RO: no connect
+                              U2 MAX3485 (rx only)
+  GPIO22 ───────────────────── RO          A ──┬────── J2 UP_A
+                               DE, /RE = GND    ├ R3 470Ω → 3.3V
+                               DI = GND    B ──┼────── J2 UP_B
+                                               ├ R4 470Ω → GND
+                                               └ JP1 + R5 120Ω (A-B)
+  3.3V ───┬── C1, C2 0.1µF, C3 10µF ── F1 PTC ── J2 3V3
+  GND  ───┴────────────────────────────────────── J2 GND
+```
+
+| 記号 | 部品 | 役目 |
+| --- | --- | --- |
+| J1 | 1x4 ピンヘッダー（2.54 mm） | CYD の CN1 から: GND、GPIO22、GPIO27、3.3V。CN1 側のケーブルの並びは CYD の基板の印字で確かめる |
+| J2 | 1x6 ピンヘッダー（2.54 mm） | 線へ: 3V3、GND、DOWN_A、DOWN_B、UP_A、UP_B。組の 2 本を隣どうしに並べる |
+| U1 | MAX3485 | 送信用。DI ← GPIO27、DE と /RE は 3.3V に固定（いつも下りの組を駆動）。RO はつながない |
+| U2 | MAX3485 | 受信用。RO → GPIO22、DE と /RE は GND に固定。使わない DI は GND に落とす |
+| R1 | 10kΩ | GPIO27 のプルアップ。CYD の起動中や、UART パッドを使わない設定のときに、下りをアイドル（high）に保つ |
+| R3、R4 | 470Ω | 上りの組のバイアス（A を 3.3V へ、B を GND へ）。誰も駆動していないときに U2 の RO を high にする |
+| R5、JP1 | 120Ω と 2 ピンのジャンパー | 上りの組の終端。ジャンパーで入れたり外したりする |
+| F1 | ポリスイッチ（PTC、100〜200 mA 程度） | J2 の 3V3 へ。ケーブルの先で短絡しても、CYD の 3.3V のレギュレーターを落とさない |
+| C1、C2、C3 | 0.1 µF ×2、10 µF | U1、U2 のそばに 0.1 µF ずつ、全体に 10 µF |
+| （任意） | RS-485 用の TVS（SM712 など） | ケーブルが箱の外に出るときのために、J2 の A/B に場所だけ用意する |
+
+- バイアスの値: 終端を入れると、差動の電圧は 3.3V × 120 / (470 + 470 + 120) ≒ 374 mV で、MAX3485 が high と判定する 200 mV を余裕を持って超える。終端を外すと、ほぼ 3.3V の差になる。どちらの場合も、パッドの MAX3485 は問題なく上書きして駆動できる
+- 下りの組は、ここでは終端しない。U1 はいつも駆動しているので、120Ω を付けるとずっと 15〜20 mA 流れる。2 m、115200 bps なら、終端なしで足りる
+- シンセは、J2 から出る下りの組に、変換ケーブルで分けてつなぐ（星形でよい。2 m、115200 bps なら問題ない）
+- 消費: MAX3485 2 個とプルアップで数 mA。パッドへ出す 3V3 も数 mA
+
+English supplement: a dev board between CYD CN1 and the cable. J1 1x4 header from CN1, J2 1x6 header to the line (3V3, GND, DOWN_A/B, UP_A/B); connectors and cables are made as adapter cables. U1 MAX3485 tx-only (DE, /RE high), U2 rx-only (DE, /RE low, DI to GND). 10k pull-up on GPIO27; 470R bias on the up pair (374 mV with the jumpered 120R termination); no termination on the always-driven down pair (it would draw 15-20 mA); PTC on the 3V3 sent to the pad; optional TVS footprint. The synth taps the down pair via the adapter cable (star is fine at 2 m).
 
 **実機の基板で要確認**です。GPIO27 と GPIO22 は、I2C エキスパンダーの SDA と SCL（[ge_input.md](ge_input.md#external-buttons-i2c-expander)）と同じピンなので、UART パッドと I2C ボタンは同時には使えません（Kconfig で片方だけを有効にする。同じピンで両方を有効にすると、ビルドが止まる。[Kconfig](#kconfig)）。
 
