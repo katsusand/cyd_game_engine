@@ -166,7 +166,7 @@ XPT2046 はシングルタッチです。「方向キーを押しながら A ボ
 
 外付けボタンは、置き場所で方式を分けます。
 
-- **外付けコントローラー（ケーブル 2 m 程度）**: UART パッド。コントローラー側に STM32C011F4P6 を置き、JVS 風のプロトコルで CYD に送る（[uart_pad.md](uart_pad.md)）。M2b。線は RS-422/485 の差動の 4 線（全二重）にする（2026-12-13 に決定。下を参照）
+- **外付けコントローラー（ケーブル 2 m 程度）**: UART パッド。コントローラー側に STM32C011F4P6 を置き、JVS 風のプロトコルで CYD に送る（[uart_pad.md](uart_pad.md)）。M2b。線は RS-485 の差動の 4 線（全二重）にする（2026-12-13 に決定。下を参照）
 - **本体の近く（筐体の中、数十 cm）**: I2C の GPIO エキスパンダー。M2 で実装済み（[ge_input.md](ge_input.md#external-buttons-i2c-expander)）
 
 外付けコントローラーに UART を選ぶ理由:
@@ -176,13 +176,13 @@ XPT2046 はシングルタッチです。「方向キーを押しながら A ボ
 - UART なら CYD 側は 2 本（TX、RX）で済み、全二重なのでバスの取り合いもない。ボタンの数は相手側のマイコンで決まり、CYD のピンは増えない
 - 代わりに相手側にマイコンとファームが要る。STM32C011F4P6 は安く、ファームは小さい（GPIO を読んで応答を返すだけ）
 
-UART の線を RS-422/485 の 4 線にする理由（2026-12-13 に決定。[uart_pad.md](uart_pad.md#physical-layer)）:
+UART の線を RS-485 の 4 線にする理由（2026-12-13 に決定。[uart_pad.md](uart_pad.md#physical-layer)）:
 
 - 3.3V の TTL の UART では、送る側（CYD の TX）は何台にも分けられるが、返事の線（CYD の RX）を駆動できるのは 1 台だけ。2P のパッドなど、返事のできる機器を足せない
 - 4 線の全二重なら、CYD → 各機器の組（下り）は CYD が常に駆動し、各機器 → CYD の組（上り）は返事をする機器が DE で自分の番だけ駆動する。CYD のピンは TX と RX の 2 本のままで、方向の切り替えも要らない
 - 全二重のままなので、パッドの応答を受けながらシンセの音を送る 4 ms の周期の設計（[sound.md](sound.md#poll-cycle)）が変わらない。2 線の半二重は、CYD に DE の空きピンがなく、4 ms にも収まらないのでやめた
 - 差動なので 2 m のケーブルでノイズに強い。各機器にトランシーバーが要る。上りの組は誰も駆動していない間に浮くので、フェイルセーフのトランシーバーかバイアスの抵抗が要る
-- パッドの DE は STM32C011 の USART1 のハードウェアの DE（PB6）。そのために START を PC15 に移し、状態 LED をなくす（`.ioc` の変更待ち）
+- パッドの DE は STM32C011 の USART1 のハードウェアの DE（PB6）。そのために START を PC15 に移し、状態 LED をなくした（`.ioc` とファームは 2026-12-13 に対応済み、基板はこれから）
 
 本体の近くにボタンを置くなら、I2C エキスパンダーの方が簡単です。
 
@@ -190,7 +190,7 @@ UART の線を RS-422/485 の 4 線にする理由（2026-12-13 に決定。[uar
 - 候補の IC は TCA9555（16 ビット）、MCP23017（16 ビット）、PCF8574（8 ビット）。M2 では 3 つとも Kconfig で選べる
 - 400kHz なら、16 ビットを 1 回読むのは 0.1ms 程度。毎フレームのポーリングで十分速い
 
-English supplement: use the UART pad (STM32C011, JVS-like protocol) for an external controller on a ~2 m cable; I2C over a long cable suffers from capacitance and noise and the bus can hang on hot-plug. Keep the I2C expander for buttons inside or right next to the case (tens of cm). The UART runs over 4-wire full-duplex RS-422/485 (decided 2026-12-13): the CYD always drives the down pair, replying nodes drive the shared up pair via DE, so more replying nodes can join without CYD pins or changes to the 4 ms poll cycle.
+English supplement: use the UART pad (STM32C011, JVS-like protocol) for an external controller on a ~2 m cable; I2C over a long cable suffers from capacitance and noise and the bus can hang on hot-plug. Keep the I2C expander for buttons inside or right next to the case (tens of cm). The UART runs over 4-wire full-duplex RS-485 (decided 2026-12-13): the CYD always drives the down pair, replying nodes drive the shared up pair via DE, so more replying nodes can join without CYD pins or changes to the 4 ms poll cycle.
 
 ピン割り当ての案（**実機の基板で要確認**）:
 
@@ -199,7 +199,7 @@ English supplement: use the UART pad (STM32C011, JVS-like protocol) for an exter
 | I2C SDA | 27 | CN1 | 外付けのプルアップ（4.7kΩ 程度）が要る。モジュールに付いていることが多い |
 | I2C SCL | 22 | CN1 / P3 | 同上 |
 | I2C INT（任意） | 35 | P3 | 入力専用ピンで内部プルアップがないので、外付けのプルアップが要る |
-| UART1 TX（→ 下りの組） | 27 | CN1 | RS-422/485 のトランシーバーの DI へ。DE は high に固定（[uart_pad.md](uart_pad.md#wiring)） |
+| UART1 TX（→ 下りの組） | 27 | CN1 | RS-485 のトランシーバーの DI へ。DE は high に固定（[uart_pad.md](uart_pad.md#wiring)） |
 | UART1 RX（← 上りの組） | 22 | CN1 / P3 | トランシーバーの RO から。上りにはフェイルセーフかバイアスの抵抗 |
 
 UART パッドと I2C エキスパンダーは、CN1 の GPIO27 と GPIO22 を取り合うので、同時には使えません（Kconfig で片方だけを有効にします）。

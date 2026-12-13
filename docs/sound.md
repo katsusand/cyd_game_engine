@@ -21,7 +21,7 @@ CYD の外に自作のシンセ（pico_synthesizer、XIAO RP2040。旋律用 8 �
                                                                +--------------------+
 ```
 
-この図は今の TTL の配線です。線は RS-422/485 の 4 線に変えると決めました（2026-12-13）。そのときは、CYD の TX が下りの組を駆動し、パッドとシンセのトランシーバーがそれを受けます（[Bus](#bus)、[uart_pad.md](uart_pad.md#physical-layer)）。
+この図は今の TTL の配線です。線は RS-485 の 4 線に変えると決めました（2026-12-13）。そのときは、CYD の TX が下りの組を駆動し、パッドとシンセのトランシーバーがそれを受けます（[Bus](#bus)、[uart_pad.md](uart_pad.md#physical-layer)）。
 
 音の時間は、画面の tick ではなく、UART を持つ入力タスクの問い合わせの周期（既定 4 ms）で進めます。BGM のシーケンサーは入力タスクで動き、処理落ちでフレームが遅れても BGM のテンポは崩れません。ゲームは update の中で命令（曲を鳴らす、効果音など）を出し、エンジンが tick の終わりにまとめて入力タスクに渡します。
 
@@ -54,16 +54,16 @@ English supplement: the synth side is implemented (pico_synthesizer main, merged
 
 ## Bus
 
-- UART1、115200 bps、8N1。パッドと同じ線、同じ設定です。線は RS-422/485 の差動の 4 線（全二重）にする（2026-12-13 に決定。[uart_pad.md](uart_pad.md#physical-layer)）
+- UART1、115200 bps、8N1。パッドと同じ線、同じ設定です。線は RS-485 の差動の 4 線（全二重）にする（2026-12-13 に決定。[uart_pad.md](uart_pad.md#physical-layer)）
 - シンセは下りの組（CYD → 各機器）に受信側だけでつなぐ。トランシーバーの受信側（RO）を XIAO の D7（GPIO1、UART0 の RX）へ。差動の受信器は何台つないでも、CYD のトランシーバーで駆動できる
 - シンセは送らない（上りの組にはつながない。トランシーバーの送信側は使わない）
-- 基板がまだ TTL の間は、これまでどおり、CYD の TX をパッドの RX とシンセの RX に分けてつなぐ
+- 4 線の基板ができるまでの TTL の配線では、これまでどおり、CYD の TX をパッドの RX とシンセの RX に分けてつなぐ
 - シンセの電源は自前にする（アンプとスピーカーで電流が大きいため、CN1 の 3.3V から取らない）。GND は CYD と共通にする
 - シンセの RX は内部プルアップを有効にする。トランシーバーはフェイルセーフのもの（下りの組が開放のときに RO が high になるもの）を使う（CYD の電源が切れたときやケーブルを抜いたときに、ノイズを受けないように）
 - シンセは、パッドの箱に入れても、CYD の近くに置いてもよい。どちらでも下りの組に受信器がつながるだけです
 - 帰りの線がないので、CYD はシンセがつながっているかを知りません。知る必要もありません（つながっていなければ音が出ないだけ）
 
-English supplement: the link becomes 4-wire full-duplex RS-422/485 (decided 2026-12-13). The synth puts a receiver on the down pair (RO to XIAO D7 / GPIO1) and never connects to the up pair. While the boards are still TTL, the CYD TX fans out to the pad and synth RX as before. The synth has its own power supply and a common GND, enables an internal pull-up on RX, and should use a fail-safe receiver.
+English supplement: the link becomes 4-wire full-duplex RS-485 (decided 2026-12-13). The synth puts a receiver on the down pair (RO to XIAO D7 / GPIO1) and never connects to the up pair. Until the 4-wire boards exist, the CYD TX fans out to the pad and synth RX as before. The synth has its own power supply and a common GND, enables an internal pull-up on RX, and should use a fail-safe receiver.
 
 ## Packet
 
@@ -463,7 +463,7 @@ English supplement: pico_synthesizer's tools/render_wav already turns sound.txt 
 
 シンセのファームに求めることです。シンセは pico_synthesizer（XIAO RP2040、32 kHz、PCM5102A）で、**下の項目はすべて実装済みです**（pico_synthesizer の `main`）。ファームの設計はそちらのリポジトリの文書（`docs/game-sound.md`）にあります。
 
-- UART 115200 bps 8N1、3.3V の TTL で受ける。RX の内部プルアップを有効にする
+- UART 115200 bps 8N1 で受ける（4 線では RS-485 のトランシーバーの受信側、それまでは 3.3V の TTL）。RX の内部プルアップを有効にする
 - [Packet](#packet) の形で受け、DST 0x10 だけを処理する。ブロードキャストは無視する
 - SUM が合わないパケット、知らないコマンドは捨てる
 - `E0` を見たら、受けている途中のパケットを捨てて新しく始める（パッドと同じ）

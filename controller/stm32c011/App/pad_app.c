@@ -2,10 +2,15 @@
  * UART pad application for the STM32C011F4P6 (docs/uart_pad.md).
  *
  * Contexts:
- *   SysTick (1 ms, NVIC prio 3): scan 12 buttons, eager debounce, status LED.
+ *   SysTick (1 ms, NVIC prio 3): scan 12 buttons, eager debounce.
  *   USART1 RX (NVIC prio 0):     bytes -> pad_proto decoder -> pending request.
  *   main loop:                   pending request -> pad_proto_pad_handle ->
  *                                encode -> polled TX, otherwise __WFI.
+ *
+ * The link is 4-wire full-duplex RS-485: the pad drives the shared up pair
+ * only while it sends. USART1 drives the transceiver's DE on PB6 by itself
+ * (DE mode, set up by CubeMX in MX_USART1_UART_Init), so the code here never
+ * touches DE.
  *
  * Shared state is single-writer: s_buttons is written only by SysTick,
  * the pending request only by USART1 while s_req_pending == 0 and only by
@@ -24,14 +29,6 @@
 
 /* Eager debounce: after an accepted edge, ignore that pin for this many ticks. */
 #define DEBOUNCE_LOCKOUT_MS 5u
-
-/* Status LED (docs/uart_pad.md "Status LED"). */
-#define LED_FAST_MS 100u /* toggle period while requests keep arriving */
-#define LED_SLOW_MS 500u /* toggle period after the link went quiet */
-#define LED_IDLE_MS 200u /* no valid request for longer than this = quiet */
-
-/* Assumes the LED is lit when PC15 is high (pin -> resistor -> LED -> GND). */
-#define LED_ACTIVE_HIGH 1
 
 /* ---- Buttons ---- */
 
@@ -59,13 +56,6 @@ static const button_pin_t k_buttons[PAD_PROTO_BUTTONS] = {
 static volatile uint32_t s_buttons; /* debounced GE_BTN mask; written by SysTick only */
 static uint8_t s_lockout[PAD_PROTO_BUTTONS];
 
-/* ---- Status LED (SysTick only) ---- */
-
-static uint32_t s_led_requests; /* pad_app_stats.requests seen at the last tick */
-static uint16_t s_led_idle_ms;
-static uint16_t s_led_blink_ms;
-static bool s_led_blinking; /* false until the first valid request: LED steadily on */
-
 /* ---- Receive (USART1 ISR) -> main loop ---- */
 
 static pad_proto_decoder_t s_dec; /* USART1 ISR only */
@@ -76,19 +66,9 @@ static uint8_t s_req_data[PAD_PROTO_MAX_DATA];
 
 volatile pad_app_stats_t pad_app_stats;
 
-static void led_write(bool on)
-{
-    if (on == (LED_ACTIVE_HIGH != 0)) {
-        LL_GPIO_SetOutputPin(status_led_GPIO_Port, status_led_Pin);
-    } else {
-        LL_GPIO_ResetOutputPin(status_led_GPIO_Port, status_led_Pin);
-    }
-}
-
 void pad_app_init(void)
 {
     pad_proto_decoder_reset(&s_dec);
-    led_write(true);
 
     /* Start RX clean: drop a byte or error latched during init. */
     LL_USART_ClearFlag_ORE(USART1);
@@ -108,13 +88,16 @@ void pad_app_init(void)
 
 static uint32_t read_buttons_raw(void)
 {
+    /* One read per port, so a scan is one snapshot. START is on PC15. */
     const uint32_t a = LL_GPIO_ReadInputPort(GPIOA);
     const uint32_t b = LL_GPIO_ReadInputPort(GPIOB);
+    const uint32_t c = LL_GPIO_ReadInputPort(GPIOC);
     uint32_t pressed = 0;
     for (unsigned i = 0; i < PAD_PROTO_BUTTONS; i++) {
         const button_pin_t *p = &k_buttons[i];
         const uint32_t level = p->port == GPIOA   ? a
                                : p->port == GPIOB ? b
+                               : p->port == GPIOC ? c
                                                   : LL_GPIO_ReadInputPort(p->port);
         if ((level & p->pin) == 0u) { /* active low */
             pressed |= 1u << i;
@@ -139,30 +122,9 @@ static void debounce_tick(void)
     s_buttons = state;
 }
 
-static void led_tick(void)
-{
-    const uint32_t requests = pad_app_stats.requests; /* 32-bit aligned: atomic read */
-    if (requests != s_led_requests) {
-        s_led_requests = requests;
-        s_led_idle_ms = 0;
-        s_led_blinking = true;
-    } else if (s_led_idle_ms < UINT16_MAX) {
-        s_led_idle_ms++;
-    }
-    if (!s_led_blinking) {
-        return;
-    }
-    const uint16_t period = s_led_idle_ms > LED_IDLE_MS ? LED_SLOW_MS : LED_FAST_MS;
-    if (++s_led_blink_ms >= period) {
-        s_led_blink_ms = 0;
-        LL_GPIO_TogglePin(status_led_GPIO_Port, status_led_Pin);
-    }
-}
-
 void pad_app_tick_1ms(void)
 {
     debounce_tick();
-    led_tick();
 }
 
 /* ---- USART1 RX ---- */
@@ -210,7 +172,7 @@ void pad_app_usart1_irq(void)
         break;
     /* Broken packets are counted whatever their DST, but answered (1-byte
      * STATUS 03 / 04) only when DST is ours or broadcast: the line also
-     * carries packets for other nodes (e.g. a synth at 0x02), and the CYD
+     * carries packets for other nodes (e.g. the synth at 0x10), and the CYD
      * must not get replies it did not ask the pad for. The decoder has
      * parsed DST before it can report either error. */
     case PAD_PROTO_FEED_ERR_SUM:
@@ -238,7 +200,9 @@ void pad_app_usart1_irq(void)
 static void uart_send(const uint8_t *data, size_t len)
 {
     /* Polled: at most PAD_PROTO_MAX_PACKET (71) bytes = 6.2 ms, usually 9 bytes.
-     * Full duplex without a DE pin, so there is no need to wait for TC. */
+     * No need to wait for TC: in DE mode USART1 raises DE before the first
+     * start bit and drops it after the last stop bit (plus DEDT) by itself,
+     * and the receiver is on the other pair (full duplex). */
     for (size_t i = 0; i < len; i++) {
         while (!LL_USART_IsActiveFlag_TXE_TXFNF(USART1)) {
         }

@@ -32,7 +32,7 @@ void pad_app_init(void);
 /* main.c USER CODE 3 (inside while (1)): handles a pending request, then sleeps until an interrupt. */
 void pad_app_poll(void);
 
-/* stm32c0xx_it.c SysTick_Handler USER CODE: button scan + debounce + status LED. */
+/* stm32c0xx_it.c SysTick_Handler USER CODE: button scan + debounce. */
 void pad_app_tick_1ms(void);
 
 /* stm32c0xx_it.c USART1_IRQHandler USER CODE: one received byte into the decoder. */
