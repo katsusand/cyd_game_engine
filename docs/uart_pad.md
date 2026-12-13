@@ -80,65 +80,14 @@ English supplement: decided 2026-12-13: 4-wire full-duplex RS-485. The CYD trans
 
 #### CYD Interface Board
 
-CYD の横に置く、電源と線のインターフェイスを兼ねた開発用の基板です（2026-12-13 に決定）。
+CYD の横に置く、電源と線のインターフェイスを兼ねた基板です（2026-12-13 に決定）。**仕様は [interface_board.md](interface_board.md) にあります**。ここには要点だけを書きます。
 
-- USB-C で 5V を受け、CYD とサウンドボードに 5V を送る
-- 基板の LDO で 5V から 3.3V を作り、自分の MAX3485 とパッドに使う。CYD の CN1 の 3.3V は使わない（つながない。2 つのレギュレーターの出力どうしをつながないため）
-- 4 線の RS-485 を、パッド用とサウンドボード用のコネクターに並列に出す（星形。2 m、115200 bps なら問題ない）
-- 外とのつなぎはピンヘッダーで出し、コネクターとケーブル（RJ45、JST、丸型など）は、使うときに変換ケーブルで作る
+- USB-C で 5V を受け、CYD（P1 の VIN）とサウンドボードに 5V を、パッドに基板の LDO で作った 3.3V を送る。CYD の CN1 の 3.3V は使わない
+- U1（MAX3485、送信専用）が GPIO27 から下りの組を駆動し、U2（MAX3485、受信専用）が上りの組を GPIO22 へ渡す。上りの組のバイアス（470Ω）と終端（120Ω、ジャンパー）はこの基板だけに付ける。下りの組はここでは終端しない
+- パッド用の J2 は 1x7 で 3 番のピンを抜いたキー付き（3V3、GND、キー、DOWN_A、DOWN_B、UP_A、UP_B）。サウンドボード用の J6 は 1x8（5V、5V、GND、GND、DOWN_A、DOWN_B、UP_A、UP_B）
+- プロトタイプなので、外とのつなぎはすべて 2.54 mm のピンヘッダー。コネクターとケーブルは変換ケーブルで作る
 
-```text
- J0 USB-C ── F0 PTC ──┬─ TVS, C 10µF+ ─────────────────────── 5V rail
-   CC1, CC2: 5.1k each → GND                                    │
-                                                                ├── (D1) ── J5 5V → CYD P1 VIN
-                                                                ├── F2 PTC ─ J6 5V → sound board
-                                                                └── U5 LDO 3.3V ── 3V3 rail
- J1 (from CYD CN1)            U1 MAX3485 (tx only)
-  GPIO27 ──┬────────────────── DI          A ──────── J2/J6 DOWN_A
-           R1 10k → 3V3        DE, /RE = 3V3   B ──── J2/J6 DOWN_B
-                               RO: no connect
-                              U2 MAX3485 (rx only)
-  GPIO22 ───────────────────── RO          A ──┬───── J2/J6 UP_A
-                               DE, /RE = GND    ├ R3 470Ω → 3V3
-                               DI = GND    B ──┼───── J2/J6 UP_B
-                                               ├ R4 470Ω → GND
-                                               └ JP1 + R5 120Ω (A-B)
-  3V3 rail ── C1, C2 0.1µF (U1, U2) ── F1 PTC ── J2 3V3 → pad
-  GND: J0, J1, J2, J5, J6 common
-```
-
-| 記号 | 部品 | 役目 |
-| --- | --- | --- |
-| J0 | USB-C のレセプタクル（電源だけ） | 5V の受電。CC1 と CC2 に、それぞれ別の 5.1kΩ を付けて GND に落とす（これがないと、C-C ケーブルの充電器は 5V を出さない）。データの線は使わない |
-| F0 | ポリスイッチ（PTC、保持 1.5 A 程度） | 5V の入口。全体の最大はサウンドボード 0.6 A ＋ CYD 約 0.2 A ＋ 3V3 側 数十 mA で、約 0.85 A |
-| （入口） | TVS（5V 用）、10 µF 以上のコンデンサー | 5V の入口のサージと、挿したときの揺れの対策 |
-| J5 | ピンヘッダー（5V、GND） | CYD へ 5V を送る。CYD の P1（VIN、TX、RX、GND）の VIN と GND へ、変換ケーブルでつなぐ。P1 の TX と RX（UART0、ログ用）はつながない |
-| D1 | ショットキーダイオード（任意。ジャンパーで外せるように） | CYD の USB を書き込みのために挿したとき、CYD の USB の 5V とこの基板の 5V がぶつからないように |
-| J6 | 1x8 ピンヘッダー（2.54 mm） | サウンドボードへ: 5V、5V、GND、GND、DOWN_A、DOWN_B、UP_A、UP_B。サウンドボードの J1（8 ピン）と同じ並びで、電流のために 5V と GND は 2 本ずつ。サウンドボードには上りの送信回路もある（将来用、今は送らない） |
-| F2 | ポリスイッチ（PTC、保持 1 A 程度） | J6 の 5V へ。サウンドボードの最大は約 0.6 A（スピーカー 2 台をフル出力）で、サウンドボードの仕様書は 1 A 以上を見込むよう求めている |
-| U5 | 3.3V の LDO（150〜300 mA。AP2112K-3.3、XC6220 など） | 5V から 3V3 を作る。U1、U2、パッドに使う。入力と出力にデータシートどおりのコンデンサー |
-| J1 | 1x3 ピンヘッダー（2.54 mm） | CYD の CN1 から: GND、GPIO22、GPIO27。CN1 の 3.3V はつながない。CN1 側のケーブルの並びは CYD の基板の印字で確かめる |
-| J2 | 1x7 ピンヘッダー（2.54 mm）、3 番のピンを抜く | パッドへ: 3V3、GND、キー（ピンなし）、DOWN_A、DOWN_B、UP_A、UP_B。組の 2 本を隣どうしに並べる。パッドの基板の J1、J2 と同じ並び。ケーブルのハウジングの 3 番の穴をふさぐと、J6（5V）には挿さらない |
-| U1 | MAX3485 | 送信用。DI ← GPIO27、DE と /RE は 3V3 に固定（いつも下りの組を駆動）。RO はつながない |
-| U2 | MAX3485 | 受信用。RO → GPIO22、DE と /RE は GND に固定。使わない DI は GND に落とす |
-| R1 | 10kΩ | GPIO27 のプルアップ。CYD の起動中や、UART パッドを使わない設定のときに、下りをアイドル（high）に保つ |
-| R3、R4 | 470Ω | 上りの組のバイアス（A を 3V3 へ、B を GND へ）。誰も駆動していないときに U2 の RO を high にする |
-| R5、JP1 | 120Ω と 2 ピンのジャンパー | 上りの組の終端。ジャンパーで入れたり外したりする |
-| F1 | ポリスイッチ（PTC、100〜200 mA 程度） | J2 の 3V3 へ。ケーブルの先で短絡しても、U5 が落ちないように |
-| C1、C2 | 0.1 µF ×2 | U1、U2 のそばに 1 個ずつ |
-| （任意） | RS-485 用の TVS（SM712 など） | ケーブルが箱の外に出るときのために、J2、J6 の A/B に場所だけ用意する |
-
-- バイアスの値: 終端を入れると、差動の電圧は 3.3V × 120 / (470 + 470 + 120) ≒ 374 mV で、MAX3485 が high と判定する 200 mV を余裕を持って超える。終端を外すと、ほぼ 3.3V の差になる。どちらの場合も、パッドの MAX3485 は問題なく上書きして駆動できる
-- 下りの組は、ここでは終端しない。U1 はいつも駆動しているので、120Ω を付けるとずっと 15〜20 mA 流れる。2 m、115200 bps なら、終端なしで足りる
-- 3V3 の消費: MAX3485 2 個、プルアップ、パッド（STM32C011 と MAX3485 2 個）で十数 mA まで
-- 電源の順番: CYD、この基板の 3V3、サウンドボードは同じ 5V から同時に上がる。CYD の GPIO と U1、U2 は同じ 3.3V の高さなので、レベル変換は要らない
-- **実機で要確認**: CYD の P1 の VIN と USB の 5V が、基板の上でどうつながっているか（ダイオードの有無）。それによって D1 が要るかを決める。確かめるまでは、CYD の USB とこの基板の USB-C を同時に挿さない
-- 挿し間違え: パッドのケーブル（3 番をふさいだ 7 ピン）は、J6 にはどの位置でも挿さらないので、パッドに 5V がかかることはない。逆にサウンドボードのケーブルを J2 に挿すと、3V3 と GND がサウンドボードの 5V の 2 本でつながって短絡するが、F1 が切れるだけで壊れない
-- USB-C の電源: 5V で 2 A 以上（3 A がよい）を出せる充電器を使う。CC の 5.1kΩ だけでは、電源が何 A 出せるかを確かめないので、電源の側で足りるものを選ぶ
-- 置き場所: サウンドボードへの 5V は、細い線で 2 m 引くと約 0.3 V 下がる（サウンドボードの仕様書）。インターフェイス基板とサウンドボードは近く（数十 cm 以内）に置くか、太めの線にする
-- サウンドボードの仕様書: `i2s_sound_board/docs/board_spec.md`（サウンドボードの担当が管理）
-
-English supplement: the interface board is also the power board (decided 2026-12-13). USB-C (5.1k Rd on CC1 and CC2 separately, power only) supplies 5 V to the CYD (P1 VIN, optional Schottky against back-feed from the CYD's own USB, to be checked on the board) and to the sound board (J6: 5 V, GND and the 4-wire RS-485). An on-board 3.3 V LDO (U5) powers U1/U2 and the pad (J2: 3V3, GND, 4 wires); the CYD CN1 3.3 V is left unconnected so two regulators are never tied. Pad and sound connectors are in parallel (star). J6 is 1x8: 5V, 5V, GND, GND, DOWN_A, DOWN_B, UP_A, UP_B (same as the sound board's 8-pin J1, whose up-pair transmitter is for future use). The pad line header is 1x7 with pin 3 removed as a key (3V3, GND, key, DOWN_A/B, UP_A/B), so a keyed pad cable cannot go onto J6. F0 ~1.5 A hold (total ~0.85 A peak), F2 ~1 A hold (sound board peak ~0.6 A); use a 5 V USB-C supply of 2 A or more; keep the sound board close or use thick wire (~0.3 V drop over 2 m of 26 AWG).
+English supplement: the interface board next to the CYD powers everything (USB-C 5 V to the CYD and the sound board, LDO 3.3 V to the pad) and holds the CYD-side MAX3485 pair. Its spec is docs/interface_board.md.
 
 **実機の基板で要確認**です。GPIO27 と GPIO22 は、I2C エキスパンダーの SDA と SCL（[ge_input.md](ge_input.md#external-buttons-i2c-expander)）と同じピンなので、UART パッドと I2C ボタンは同時には使えません（Kconfig で片方だけを有効にする。同じピンで両方を有効にすると、ビルドが止まる。[Kconfig](#kconfig)）。
 
@@ -206,7 +155,7 @@ STM32C011F4P6 と MAX3485 を 2 個載せた開発用の基板です（2026-12-1
 
 | 記号 | 部品 | 役目 |
 | --- | --- | --- |
-| J1、J2 | 1x7 ピンヘッダー（2.54 mm）×2、3 番のピンを抜く | 線: 3V3、GND、キー（ピンなし）、DOWN_A、DOWN_B、UP_A、UP_B（インターフェイス基板の J2 と同じ並び）。2 つは並列につながっていて、片方をインターフェイス基板へ、もう片方を次のパッドへの渡りに使える（サウンドボードは 5V が要るので、インターフェイス基板の J6 からつなぐ） |
+| J1、J2 | 1x7 ピンヘッダー（2.54 mm）×2、3 番のピンを抜く | 線: 3V3、GND、キー（ピンなし）、DOWN_A、DOWN_B、UP_A、UP_B（インターフェイス基板の J2 と同じ並び。[interface_board.md](interface_board.md#j2-pad)）。2 つは並列につながっていて、片方をインターフェイス基板へ、もう片方を次のパッドへの渡りに使える（サウンドボードは 5V が要るので、インターフェイス基板の J6 からつなぐ） |
 | J3 | 1x14 ピンヘッダー | ボタン: GND、UP、DOWN、LEFT、RIGHT、A、B、C、D、E、F、START、SELECT、GND。押すと GND につながる（active low） |
 | J4 | 1x5 ピンヘッダー | SWD: 3V3、SWCLK（PA14）、GND、SWDIO（PA13）、NRST（PF2）。ST-LINK とジャンパー線でつなぐ |
 | U1 | STM32C011F4P6（TSSOP20） | ピンは [STM32C011F4P6](#stm32c011f4p6) の表のとおり |
