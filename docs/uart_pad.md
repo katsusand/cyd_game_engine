@@ -149,14 +149,14 @@ STM32C011F4P6 と MAX3485 を 2 個載せた開発用の基板です（2026-12-1
              │                                       ├ R6 10k → GND
              │                                       └ JP2 + R7 1k + LED1 → GND (optional)
   3V3, GND ──┴── C 0.1µF ×3, 10µF ─────────────────────────────── VDD, VSS
-                                    J3 buttons (1x14) ─ R 10k ×12 → 3.3V ─ PA0..PA8, PA11, PA12, PC15
+                                    button pins (ext) ─ R 10k ×12 → 3.3V ─ PA0..PA8, PA11, PA12, PC15
                                     J4 SWD (1x5) ───────────────── 3V3, SWCLK(PA14), GND, SWDIO(PA13), NRST(PF2)
 ```
 
 | 記号 | 部品 | 役目 |
 | --- | --- | --- |
 | J1、J2 | 1x7 ピンヘッダー（2.54 mm）×2、3 番のピンを抜く | 線: 3V3、GND、キー（ピンなし）、DOWN_A、DOWN_B、UP_A、UP_B（インターフェイス基板の J2 と同じ並び。[interface_board.md](interface_board.md#j2-pad)）。2 つは並列につながっていて、片方をインターフェイス基板へ、もう片方を次のパッドへの渡りに使える（サウンドボードは 5V が要るので、インターフェイス基板の J6 からつなぐ） |
-| J3 | 1x14 ピンヘッダー | ボタン: GND、UP、DOWN、LEFT、RIGHT、A、B、C、D、E、F、START、SELECT、GND。押すと GND につながる（active low） |
+| ボタン | 外部ピン（2.54 mm） | 12 ボタンと GND を外に出す。押すと GND につながる（active low）。コネクターの種類、ピン数、並びはここでは決めない（開発用の基板の使い勝手を見て決めるか、作るものに合わせる） |
 | J4 | 1x5 ピンヘッダー | SWD: 3V3、SWCLK（PA14）、GND、SWDIO（PA13）、NRST（PF2）。ST-LINK とジャンパー線でつなぐ |
 | U1 | STM32C011F4P6（TSSOP20） | ピンは [STM32C011F4P6](#stm32c011f4p6) の表のとおり |
 | U3 | MAX3485 | 受信用。RO → PB7、DE と /RE は GND に固定。使わない DI は GND に落とす |
@@ -173,7 +173,7 @@ STM32C011F4P6 と MAX3485 を 2 個載せた開発用の基板です（2026-12-1
 - ボタンの線を長く引くときは、静電気の対策（直列抵抗や TVS）を後で考える。開発用の今は付けない
 - 今の TTL の基板とは別物。この基板には 4 線のファーム（3361a53 以降）を書く
 
-English supplement: a dev board with STM32C011F4P6 and two MAX3485, all I/O on 2.54 mm headers (adapter cables are made separately). J1/J2: two parallel 1x7 line headers (pin 3 removed as a key) with the same pinout as the interface board's J2 (one to the interface board, one to pass through to another pad; the sound board hangs off the interface board J6 because it needs 5 V). J3: 1x14 button header (GND, 12 buttons, GND), active low with external 10k pull-ups. J4: 1x5 SWD header (3V3, SWCLK, GND, SWDIO, NRST). U3 rx-only (RO to PB7), U4 tx-only (DI from PC14, DE from PB6 with a 10k pull-down, /RE high). Optional down-pair termination (jumper, normally open) and an optional DE LED. Powered from the line's 3V3 only.
+English supplement: a dev board with STM32C011F4P6 and two MAX3485, all I/O on 2.54 mm headers (adapter cables are made separately). J1/J2: two parallel 1x7 line headers (pin 3 removed as a key) with the same pinout as the interface board's J2 (one to the interface board, one to pass through to another pad; the sound board hangs off the interface board J6 because it needs 5 V). Buttons: the 12 inputs and GND on external 2.54 mm pins, active low with external 10k pull-ups; the connector type, pin count and order are deliberately left open. J4: 1x5 SWD header (3V3, SWCLK, GND, SWDIO, NRST). U3 rx-only (RO to PB7), U4 tx-only (DI from PC14, DE from PB6 with a 10k pull-down, /RE high). Optional down-pair termination (jumper, normally open) and an optional DE LED. Powered from the line's 3V3 only.
 
 ## Packet Format
 
